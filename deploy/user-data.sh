@@ -31,6 +31,15 @@ server {
     }
 }
 NGINX
+# Compress text assets — above all the sharded JSON knowledge graph under data/kg/ (~5x smaller
+# on the wire). Kept in conf.d (http context) so certbot's in-place vhost edits never touch it.
+cat > /etc/nginx/conf.d/poppy-gzip.conf <<'GZIP'
+gzip_vary on;
+gzip_proxied any;
+gzip_comp_level 6;
+gzip_min_length 1024;
+gzip_types application/json application/javascript text/javascript text/css image/svg+xml application/ld+json text/csv;
+GZIP
 ln -sf /etc/nginx/sites-available/poppy /etc/nginx/sites-enabled/poppy
 rm -f /etc/nginx/sites-enabled/default
 nginx -t

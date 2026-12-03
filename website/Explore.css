@@ -213,3 +213,14 @@
     .ev-list li.ev-hidden { display: none; }
     .ev-toggle { margin-top: 8px; font-family: var(--mono); font-size: 12px; letter-spacing: 0.04em; color: var(--umber); background: transparent; border: 1px solid var(--rule-soft); padding: 5px 12px; cursor: pointer; }
     .ev-toggle:hover { border-color: var(--rule); color: var(--ink); }
+
+    /* source chips (which database backs a link) + licence note for module content */
+    .src-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 8px; vertical-align: middle; }
+    .src-chip { font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--umber); border: 1px solid var(--rule-soft); padding: 0 5px; line-height: 16px; white-space: nowrap; cursor: help; }
+    .src-chip.src-cmaup { border-style: dashed; }
+    .src-chip.src-q { color: var(--rule); }
+    .lic-note { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--umber); margin-top: 6px; }
+    .ev-head .ev-note { font-family: var(--display); font-style: italic; font-size: 14px; color: var(--umber); margin-left: auto; }
+    .ev-ref { font-family: var(--mono); font-size: 11px; color: var(--rule); }
+    .ev-list .name-link { color: var(--ink); border-bottom: none; font-family: var(--display); font-size: 16px; }
+    .reg-hit .hit-roman { font-style: normal; }

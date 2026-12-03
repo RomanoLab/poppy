@@ -24,7 +24,8 @@ Everything below happens in **RomanoLab/poppy** after the PR from `ohewryk:main`
 
 - **`website/`** — the static site (plain HTML/CSS/JS, no build step). `Home.html` and
   `Explore.html` are wired to real ontology data.
-- **`website/data/`** — sharded JSON the Explore page loads at runtime: `plants_index.json`
+- **`website/data/kg/`** — the whole graph as sharded JSON, loaded at runtime by `poppy-kg.js`
+  (written by `scripts/export_website_data.py`). Previously: `plants_index.json`
   (search), `plant_edges/` and `compounds/` (lazy-loaded per plant). ~50 MB, committed.
 - **Full ontology (POPPy v2.5: RDF/XML 1.5 GB + N-Triples .nt.gz 136 MB, plus the CC BY-SA DrugCentral/ChEMBL module)** — on **Box**: https://upenn.box.com/v/poppyontology
   (linked from the Download page). Too large for Git, intentionally not committed.
@@ -41,8 +42,8 @@ therapeutic effects, citations); the rest show the plant and its compounds.
 
 ## Updating the data later
 
-Re-run the notebook → regenerate `website/data/` (the data-layer cell) → commit. Push to
-`main` and Pages redeploys automatically. The big RDF goes to Box, not the repo.
+Run `scripts/export_website_data.py` on the new release → `python3 scripts/cache_bust.py` → commit,
+push to `main`, then `sudo poppy-deploy` on the EC2 box. The big RDF goes to Box, not the repo.
 
 ## Known limitation
 

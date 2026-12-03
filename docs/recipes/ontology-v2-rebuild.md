@@ -183,3 +183,17 @@ python3 scripts/build_evidence_data.py poppy_v25.nt website/data
 - Validation: DL profile pass (schema; schema + per-predicate sample + full module; module alone), HermiT consistent,
   ROBOT report 0 errors; drcheck 0 violations / 13,544,235 checks; dtcheck 0; iricheck 0; RDF/XML well-formed,
   12,933,298 triples. riot to be re-run by the user. Reports: `data/patches/v25_validation/`.
+
+## Website export (2026-12-03)
+The site now reads the whole graph from `website/data/kg/`, which replaces the plants-only
+`plants_index.json` / `plant_edges/` / `compounds/` / `evidence/` layer. `build_website_data.py` and
+`build_evidence_data.py` are no longer used for the site.
+```bash
+python3 scripts/export_website_data.py --nt poppy_v2.5.nt.gz --module poppy_v2.5_drugcentral_chembl.nt \
+    --names <previous plants_index.json>     # -> website/data/kg/ (defaults: build/v2.5/*)
+python3 scripts/cache_bust.py
+```
+Result for v2.5 (core + DrugCentral/ChEMBL module): 342,654 entities, 2,272,710 links. Each link carries its sources
+(COCONUT / CMAUP / Dr. Duke's / DrugCentral·ChEMBL / ComptoxAI); 33,485 plant–compound links rest on CMAUP alone
+and are left out of Download slices (CMAUP has no stated licence). Curated common names / synonyms come from the
+previous `plants_index.json` (`--names`).

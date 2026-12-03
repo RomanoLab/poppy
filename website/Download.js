@@ -2,20 +2,22 @@
     // Slices are assembled in the browser from the sharded JSON in data/.
     // Phase 1: plants + compounds (+ their links); CSV and JSON-LD output.
     // No backend — the full graph (all formats) is the Box download above.
-    function djb2(s){var h=5381;for(var i=0;i<s.length;i++){h=((h*33)^s.charCodeAt(i))&0xFFFFFFFF;}return h&255;}
-
-    let PLANTS = [];                 // [{id, name, nc, trials, papers}]
-    const META = { plants: 43543, compounds: 185041 };
-    const edgeShardCache = {};       // shard -> {plantId: [compoundId,...]}
-    const compShardCache = {};       // shard -> {compoundId: {name,formula,mw,inchikey,trials}}
+    const KG = window.POPPY_KG;
+    const META = { plants: 0, compounds: 0 };
+    const compShardCache = {};       // shard -> {compoundId: {n, f, mw, ik}}
     const plantEdges = {};           // plantId -> [compoundId,...] (loaded on demand)
 
-    let plantsState = "loading";   // "loading" | "ready" | "error"
-    fetch("data/plants_index.json")
-      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(a => { PLANTS = a; plantsState = "ready"; render(); })
-      .catch(() => { plantsState = "error"; render(); });
-    fetch("data/meta.json").then(r=>r.ok?r.json():null).then(m=>{ if(m){ META.plants=m.plants; META.compounds=m.compounds; render(); } }).catch(()=>{});
+    KG.meta().then((m) => {
+      META.plants = m.counts.plants; META.compounds = m.counts.compounds; META.shards = m.compound_shards;
+      META.hasCompound = m.preds.indexOf("hasCompound");
+      const cmaupOnly = document.getElementById("cmaup-only-count");
+      if (cmaupOnly) cmaupOnly.textContent = m.counts.plant_compound_links_cmaup_only.toLocaleString("en-US");
+      document.querySelectorAll("[data-count]").forEach((el) => {
+        const v = m.counts[el.getAttribute("data-count")];
+        if (typeof v === "number") el.textContent = v.toLocaleString("en-US");
+      });
+      render();
+    }).catch(() => {});
 
     // ─── State ────────────────────────────────────────────────────────
     const state = {
@@ -26,12 +28,16 @@
 
     const FORMAT_LABELS = { jsonld: "JSON-LD", csv: "CSV (plant–compound table)" };
 
-    // fetch a plant's compound-id list (cached by shard)
+    // a plant's compound ids, from its knowledge-graph record. Links that rest on CMAUP alone
+    // (source bit 2 and nothing else) are left out: CMAUP publishes no licence terms, so its
+    // content is browsable on Explore but not redistributed in downloads.
+    const CMAUP_BIT = 2;
     async function getEdges(pid){
       if (plantEdges[pid]) return plantEdges[pid];
-      const sh = djb2(pid);
-      if (!edgeShardCache[sh]) edgeShardCache[sh] = await fetch(`data/plant_edges/${sh}.json`).then(r=>r.ok?r.json():{});
-      return (plantEdges[pid] = edgeShardCache[sh][pid] || []);
+      const rec = await KG.get(pid);
+      return (plantEdges[pid] = ((rec && rec.x) || [])
+        .filter((t) => t[0] === META.hasCompound && t[3] === "C" && ((t[6] || 0) & ~CMAUP_BIT))
+        .map((t) => t[1]));
     }
     // unique compound-id set across selected plants (edges must be preloaded)
     function sliceCompoundIds(){
@@ -39,15 +45,15 @@
       for (const p of state.selectedPlants) (plantEdges[p.id]||[]).forEach(c=>set.add(c));
       return set;
     }
-    // fetch compound records for a set of ids (cached by shard)
+    // compound attributes for a set of ids (compact shards under data/kg/c/, cached)
     async function getCompounds(ids){
       const byShard = {};
-      ids.forEach(c=>{ const s=djb2(c); (byShard[s]=byShard[s]||[]).push(c); });
+      ids.forEach(c=>{ const s=KG.djb2(c) & (META.shards - 1); (byShard[s]=byShard[s]||[]).push(c); });
       const out = {};
-      for (const s of Object.keys(byShard)){
-        if (!compShardCache[s]) compShardCache[s] = await fetch(`data/compounds/${s}.json`).then(r=>r.ok?r.json():{});
+      await Promise.all(Object.keys(byShard).map(async (s) => {
+        if (!compShardCache[s]) compShardCache[s] = await fetch(`data/kg/c/${s}.json`).then(r=>r.ok?r.json():{});
         for (const c of byShard[s]) if (compShardCache[s][c]) out[c] = compShardCache[s][c];
-      }
+      }));
       return out;
     }
 
@@ -125,41 +131,37 @@
     const searchEl = document.getElementById("entity-search");
     const dropdown = document.getElementById("entity-dropdown");
 
+    let lastMatches = [], ddSeq = 0;
     function renderDropdown(q) {
-      // data not loaded yet → say why instead of silently showing nothing
-      if (!PLANTS.length) {
-        dropdown.innerHTML = `<div class="dropdown-empty">${
-          plantsState === "error"
-            ? "Couldn’t load the plant list. This page must be served over HTTP — open it through a web server, not as a file:// page."
-            : "Loading the plant list…"
-        }</div>`;
+      const query = q.trim();
+      if (query.length < 2) {
+        dropdown.innerHTML = `<div class="dropdown-empty">Type a plant name…</div>`;
         dropdown.classList.add("open");
         return;
       }
-      const query = q.toLowerCase().trim();
+      const my = ++ddSeq;
       const selectedIds = new Set(state.selectedPlants.map((p) => p.id));
-      const matches = PLANTS
-        .filter((p) => !selectedIds.has(p.id))
-        .filter((p) => !query || p.name.toLowerCase().includes(query))
-        .slice(0, 8);
-
-      dropdown.innerHTML = "";
-      if (!matches.length) {
-        dropdown.innerHTML = `<div class="dropdown-empty">${query ? "No matches." : "Type a plant name…"}</div>`;
-      } else {
-        for (const p of matches) {
-          const it = document.createElement("div");
-          it.className = "dropdown-item";
-          it.dataset.id = p.id;
-          it.innerHTML = `
-            <div>
-              <div class="lat">${p.name}</div>
-            </div>
-            <div class="cnt">${(p.nc || 0).toLocaleString()} cmpds</div>`;
-          dropdown.appendChild(it);
+      KG.search(query, 60).then((r) => {
+        if (my !== ddSeq) return;
+        lastMatches = r.list.filter((e) => e.role === "Plant" && !selectedIds.has(e.id)).slice(0, 8);
+        dropdown.innerHTML = "";
+        if (!lastMatches.length) {
+          dropdown.innerHTML = `<div class="dropdown-empty">No matching plants.</div>`;
+        } else {
+          for (const p of lastMatches) {
+            const it = document.createElement("div");
+            it.className = "dropdown-item";
+            it.dataset.id = p.id;
+            it.innerHTML = `<div><div class="lat">${p.name.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</div></div>`
+              + `<div class="cnt">${(p.deg || 0).toLocaleString()} links</div>`;
+            dropdown.appendChild(it);
+          }
         }
-      }
-      dropdown.classList.add("open");
+        dropdown.classList.add("open");
+      }).catch(() => {
+        dropdown.innerHTML = `<div class="dropdown-empty">Couldn’t load the plant index. This page must be served over HTTP, not opened as a file:// page.</div>`;
+        dropdown.classList.add("open");
+      });
     }
 
     searchEl.addEventListener("focus", () => renderDropdown(searchEl.value));
@@ -173,7 +175,8 @@
       if (!it) return;
       e.preventDefault();
       const id = it.dataset.id;
-      const p = PLANTS.find((x) => x.id === id);
+      const m = lastMatches.find((x) => x.id === id);
+      const p = m && { id: m.id, name: m.name };
       if (p && !state.selectedPlants.find((x) => x.id === id)) {
         state.selectedPlants.push(p);
         searchEl.value = "";
@@ -232,11 +235,11 @@
 
     function csvCell(v) { v = (v == null ? "" : String(v)); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
     function buildCSV(comps) {
-      const rows = [["plant_id", "plant_name", "compound_id", "compound_name", "formula", "molecular_weight", "inchikey", "compound_trials"].join(",")];
+      const rows = [["plant_id", "plant_name", "compound_id", "compound_name", "formula", "molecular_weight", "inchikey"].join(",")];
       for (const p of state.selectedPlants) {
         for (const cid of (plantEdges[p.id] || [])) {
           const c = comps[cid] || {};
-          rows.push([p.id, p.name, cid, c.name, c.formula, c.mw, c.inchikey, c.trials].map(csvCell).join(","));
+          rows.push([p.id, p.name, cid, c.n, c.f, c.mw, c.ik].map(csvCell).join(","));
         }
       }
       return [new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" }), "poppy-slice.csv"];
@@ -251,8 +254,8 @@
       for (const p of state.selectedPlants) for (const cid of (plantEdges[p.id] || [])) {
         if (seen.has(cid)) continue; seen.add(cid);
         const c = comps[cid] || {};
-        graph.push({ "@id": "poppy:" + cid, "@type": "Chemical", "label": c.name,
-                     "formula": c.formula, "molecularWeight": c.mw, "inchikey": c.inchikey });
+        graph.push({ "@id": "poppy:" + cid, "@type": "Chemical", "label": c.n,
+                     "formula": c.f, "molecularWeight": c.mw, "inchikey": c.ik });
       }
       const doc = { "@context": {
           "poppy": "https://poppyontology.org/id/",

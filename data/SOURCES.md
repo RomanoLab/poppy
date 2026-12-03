@@ -52,6 +52,6 @@ resumable — re-running skips work already done.
 |---|---|
 | `phytotherapies_named.rdf` | ontology + PubChem/ChEBI names + IUPAC names |
 | `phytotherapies_named_coconut.rdf` | above + COCONUT 2.0 occurrences (**canonical**) |
-| `website/poppy-ontology-real.js` | 24-species subset regenerated from the canonical RDF (committed; it's small) |
+| `website/data/kg/` | the website's data layer, exported from the release N-Triples by `scripts/export_website_data.py` |
 
 > Box link: https://upenn.box.com/v/poppyontology

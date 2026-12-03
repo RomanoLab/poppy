@@ -30,9 +30,9 @@ distinguishable** from existing phytotherapy resources — especially **COCONUT*
 | Path | What |
 |---|---|
 | `website/` | The live static site. **No build step, no framework.** Pages are **content-only HTML** (refactored 2026-06-24); styles/scripts live in their own files: shared `poppy.css` + per-page `<Page>.css` + per-page `<Page>.js` (`botanical-margins.js` is kept inlined as the known-good state). `Home.html` is the entry point. See `website/BUILD-NOTES.md`. |
-| `website/data/` | Sharded JSON the Explore page lazy-loads: `plants_index.json` (~5 MB search index), `plant_edges/` (~43 MB), `compounds/` (~65 MB). Shard key `djb2(plantId)&255`. |
-| `website/ontology-data.js` | Single source of truth for the in-page graph (`window.POPPY` with `NODES`/`EDGES`). |
-| `website/poppy-ontology-real.js` | 24-species curated subset regenerated from the canonical RDF (small, committed). |
+| `website/data/kg/` | The **whole v2.5 graph** as static sharded JSON (~720 MB raw, ~200 MB gzipped), written by `scripts/export_website_data.py` from the release N-Triples: `e/<djb2(id)&1023>.json` entity records with labelled neighbours (each link carries a source bitmask), `s/<prefix>.json` search shards, `c/` compact compound attributes (Download), `big/` very high-degree entities, `meta.json` counts + source/licence table. Read by `website/poppy-kg.js` (`window.POPPY_KG`). |
+| `website/ontology-data.js` | Shared graph helpers + colours (`window.POPPY`). `NODES`/`EDGES` hold the neighbourhood in view (filled by `POPPY_KG.inject`). No hard-coded data. |
+| `scripts/export_website_data.py` | Release N-Triples (`build/v2.5/`, gitignored) → `website/data/kg/`. Run after any new release, then `cache_bust.py`. |
 | `data/ontology/poppystructure.rdf` | Hand-curated TBox scaffold (classes/properties), edited in Protégé. |
 | `data/SOURCES.md` | Every input dataset, version, access notes, and enrichment APIs. |
 | `notebooks/Ontology_Work_clean.ipynb` | End-to-end build pipeline — authoritative record of how the ontology was produced. |
@@ -46,7 +46,9 @@ data/patches/v25_plant_merge_map.tsv.gz) · 208,939 compounds (205,769 linked to
 168,080 of 183,900 structured with a PubChem/ChEMBL/ChEBI/HMDB/DrugBank xref) · 1,013,231 plant-compound links · 62,407 genes · 4,569 pathways
 · 1,583 DOID + 1,351 CMAUP ICD-11 diseases · 15,155 trials · 25,756 bioactivity measurements · 74,263 publications.
 Module poppy_v2.5_drugcentral_chembl (CC BY-SA 4.0): 1,334 ProteinTarget + 18 MechanismOfAction nodes, 9,987 triples.
-Browse layer (`website/data/meta.json`): 39,941 plants · 205,769 compounds · 1,013,231 links.
+Website (`website/data/kg/meta.json`, read at runtime): 39,941 plants · 205,769 compounds · 758 genes + 1,334 protein targets ·
+3,222 pathways · 1,878 diseases · 15,154 trials · 74,263 papers · 25,755 bioactivity rows · 2.27 M links (gene–gene interactions and
+entities unreachable from a plant are left out).
 Build/validation history: `docs/recipes/ontology-v2-rebuild.md`; reports in `data/patches/v241_validation/`, `v25_validation/`.
 
 ## Hosting / deploy
@@ -79,8 +81,17 @@ Build/validation history: `docs/recipes/ontology-v2-rebuild.md`; reports in `dat
   external refs (Google Fonts) are left alone. HTML files themselves rely on nginx revalidation.
 - External runtime APIs (degrade gracefully): Wikimedia Commons (plant photos), PubChem
   PUG-REST (structure images), NCBI Gene + UniProt (gene-chip links).
-- The big RDF is **not** committed; regenerate `website/data/` from the notebook and commit
-  the JSON when data changes.
+- The big RDF is **not** committed; regenerate `website/data/kg/` with `scripts/export_website_data.py`
+  and commit the JSON when data changes.
+
+## Open issues
+
+- **CMAUP licensing.** CMAUP v2.0 publishes no licence terms. For now the site shows CMAUP-derived facts
+  labelled "CMAUP" and the Download slices leave out links that rest on CMAUP alone. To do properly:
+  split CMAUP-derived triples out of the released ontology into a module users rebuild from their own
+  CMAUP download, and revisit whether the site should show them.
+- A 2026-12 parallel rebuild (`archive/rebuild-2026-12` branch, notes in `docs/notes/` there) is
+  superseded by v2.5; kept only as a cross-check.
 - CI runs ruff + black on `src`/`scripts` (excludes `src/poppy/ontology/sources`, `scripts/ingest`).
 
 ## Persisting work across machines

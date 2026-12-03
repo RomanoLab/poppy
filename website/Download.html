@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=IBM+Plex+Mono:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="Download.css?v=e28e5be6" />
+  <link rel="stylesheet" href="Download.css?v=09abea2a" />
 </head>
 <body>
   <!-- NAV -->
@@ -138,12 +138,12 @@
               <label class="check">
                 <input type="checkbox" name="entity" value="plants" checked>
                 <span class="box"></span>
-                <span class="label-name">Plants <span class="label-count">43,543</span></span>
+                <span class="label-name">Plants <span class="label-count" data-count="plants">39,941</span></span>
               </label>
               <label class="check">
                 <input type="checkbox" name="entity" value="compounds" checked>
                 <span class="box"></span>
-                <span class="label-name">Compounds <span class="label-count">185,041</span></span>
+                <span class="label-name">Compounds <span class="label-count" data-count="compounds">205,769</span></span>
               </label>
               <label class="check is-disabled" title="In the full ontology (Box) — coming to slices next">
                 <input type="checkbox" name="entity" value="targets" disabled>
@@ -204,8 +204,8 @@
           <div class="summary-sub">As configured</div>
 
           <div class="summary-rows" id="summary-rows">
-            <div class="summary-row" data-row="plants">     <div class="k">Plants</div>     <div class="v" id="cnt-plants">43,543</div></div>
-            <div class="summary-row" data-row="compounds">  <div class="k">Compounds</div>  <div class="v" id="cnt-compounds">185,041</div></div>
+            <div class="summary-row" data-row="plants">     <div class="k">Plants</div>     <div class="v" id="cnt-plants">39,941</div></div>
+            <div class="summary-row" data-row="compounds">  <div class="k">Compounds</div>  <div class="v" id="cnt-compounds">205,769</div></div>
             <div class="summary-row disabled" data-row="targets">    <div class="k">Targets</div>    <div class="v" id="cnt-targets">—</div></div>
             <div class="summary-row disabled" data-row="effects">    <div class="k">Effects</div>    <div class="v" id="cnt-effects">—</div></div>
             <div class="summary-row disabled" data-row="citations"><div class="k">Citations</div><div class="v" id="cnt-citations">—</div></div>
@@ -229,7 +229,8 @@
   <section class="license">
     <div class="license-inner">
       <div class="herb-divider"><span class="rule"></span><span class="double"></span><span class="ornament">❦</span><span class="double"></span><span class="rule"></span></div>
-      <p>Released under Creative Commons Attribution–NonCommercial 4.0. Cite us, fork us, build on us — only do not forget where the knowledge came from.</p>
+      <p>The POPPy core is released under Creative Commons Attribution–NonCommercial 4.0. The DrugCentral / ChEMBL module (protein targets, mechanisms of action, ATC codes) is a separate file under CC BY-SA 4.0. Cite us, fork us, build on us — only do not forget where the knowledge came from.</p>
+      <p class="license-note">Explore also shows associations from CMAUP v2.0, which publishes no licence terms. They are labelled CMAUP on each page and left out of the slices built here: <span id="cmaup-only-count">33,485</span> plant–compound links rest on CMAUP alone. To work with them, download CMAUP from <a href="https://bidd.group/CMAUP/" target="_blank" rel="noopener">bidd.group/CMAUP</a>.</p>
     </div>
   </section>
 
@@ -273,7 +274,8 @@
     </div>
   </footer>
 
-      <script src="Download.js?v=d9f08227"></script>
+      <script src="poppy-kg.js?v=81cc5a46"></script>
+      <script src="Download.js?v=1fa87d87"></script>
   <script id="bm-inline">
 /* ============================================================
    Botanical Margins — POPPy

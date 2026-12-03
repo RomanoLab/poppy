@@ -358,6 +358,8 @@
     .license { padding: 20px 48px 80px; }
     .license-inner { max-width: 800px; margin: 0 auto; text-align: center; }
     .license-inner p { font-family: var(--display); font-style: italic; font-size: 20px; color: var(--umber); line-height: 1.5; margin: 20px 0 0; }
+    .license-inner p.license-note { font-size: 16px; font-style: normal; }
+    .license-inner p.license-note a { color: var(--umber); border-bottom: 1px solid var(--rule-soft); }
 
     /* footer */
     .footer { background: var(--forest-deep); color: var(--parchment); padding: 56px 48px 28px; }
