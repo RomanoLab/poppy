@@ -1,33 +1,33 @@
   (function () {
     "use strict";
-    // Top 24 species by node/edge count in the ontology. `bin` is the antique
-    // Köhler binomial shown on the plate; `wiki` is the modern Wikipedia title
-    // used only to resolve a live photo from Wikimedia Commons.
+    // 24 illustrated species (the Köhler plates). `bin` is the antique binomial shown on the
+    // plate; `q` is the accepted name used to open it in Explore; `wiki` is the Wikipedia title
+    // used only to resolve a live photo; `conn` is its connection count in the exported graph.
     var SPECIES = [
-      { slug:"papaver-somniferum",    bin:"Papaver somniferum",    common:"Opium poppy",      wiki:"Papaver somniferum",   conn:524 },
-      { slug:"digitalis-purpurea",    bin:"Digitalis purpurea",    common:"Foxglove",         wiki:"Digitalis purpurea",   conn:487 },
-      { slug:"camellia-thea",         bin:"Camellia thea",         common:"Tea",              wiki:"Camellia sinensis",    conn:463 },
-      { slug:"nicotiana-tabacum",     bin:"Nicotiana tabacum",     common:"Tobacco",          wiki:"Nicotiana tabacum",    conn:451 },
-      { slug:"cinnamomum-zeylanicum", bin:"Cinnamomum zeylanicum", common:"Ceylon cinnamon",  wiki:"Cinnamomum verum",     conn:432 },
-      { slug:"datura-stramonium",     bin:"Datura stramonium",     common:"Jimsonweed",       wiki:"Datura stramonium",    conn:418 },
-      { slug:"croton-tiglium",        bin:"Croton tiglium",        common:"Purging croton",   wiki:"Croton tiglium",       conn:401 },
-      { slug:"rosa-centifolia",       bin:"Rosa centifolia",       common:"Cabbage rose",     wiki:"Rosa × centifolia",    conn:389 },
-      { slug:"citrus-limonum",        bin:"Citrus limonum",        common:"Lemon",            wiki:"Lemon",                conn:376 },
-      { slug:"ipomoea-purga",         bin:"Ipomoea purga",         common:"Jalap",            wiki:"Ipomoea purga",        conn:364 },
-      { slug:"verbascum-phlomoides",  bin:"Verbascum phlomoides",  common:"Orange mullein",   wiki:"Verbascum phlomoides", conn:352 },
-      { slug:"inula-helenium",        bin:"Inula helenium",        common:"Elecampane",       wiki:"Inula helenium",       conn:341 },
-      { slug:"tussilago-farfara",     bin:"Tussilago farfara",     common:"Coltsfoot",        wiki:"Tussilago farfara",    conn:333 },
-      { slug:"levisticum-officinale", bin:"Levisticum officinale", common:"Lovage",           wiki:"Levisticum officinale",conn:322 },
-      { slug:"anacyclus-pyrethrum",   bin:"Anacyclus pyrethrum",   common:"Pellitory",        wiki:"Anacyclus pyrethrum",  conn:314 },
-      { slug:"erythraea-centaurium",  bin:"Erythraea centaurium",  common:"Common centaury",  wiki:"Centaurium erythraea", conn:305 },
-      { slug:"citrus-vulgaris",       bin:"Citrus vulgaris",       common:"Bitter orange",    wiki:"Bitter orange",        conn:297 },
-      { slug:"rubus-idaeus",          bin:"Rubus idaeus",          common:"Raspberry",        wiki:"Rubus idaeus",         conn:288 },
-      { slug:"prunus-cerasus",        bin:"Prunus cerasus",        common:"Sour cherry",      wiki:"Prunus cerasus",       conn:279 },
-      { slug:"pirus-malus",           bin:"Pirus malus",           common:"Apple",            wiki:"Malus domestica",      conn:271 },
-      { slug:"cydonia-vulgaris",      bin:"Cydonia vulgaris",      common:"Quince",           wiki:"Cydonia oblonga",      conn:263 },
-      { slug:"quercus-sessiliflora",  bin:"Quercus sessiliflora",  common:"Sessile oak",      wiki:"Quercus petraea",      conn:254 },
-      { slug:"cnicus-benedictus",     bin:"Cnicus benedictus",     common:"Blessed thistle",  wiki:"Centaurea benedicta",  conn:246 },
-      { slug:"chrysanthemum-roseum",  bin:"Chrysanthemum roseum",  common:"Painted daisy",    wiki:"Tanacetum coccineum",  conn:238 }
+      { slug:"papaver-somniferum", q:"Papaver somniferum",    bin:"Papaver somniferum",    common:"Opium poppy",      wiki:"Papaver somniferum",   conn:387 },
+      { slug:"digitalis-purpurea", q:"Digitalis purpurea",    bin:"Digitalis purpurea",    common:"Foxglove",         wiki:"Digitalis purpurea",   conn:209 },
+      { slug:"camellia-thea", q:"Camellia sinensis",         bin:"Camellia thea",         common:"Tea",              wiki:"Camellia sinensis",    conn:895 },
+      { slug:"nicotiana-tabacum", q:"Nicotiana tabacum",     bin:"Nicotiana tabacum",     common:"Tobacco",          wiki:"Nicotiana tabacum",    conn:864 },
+      { slug:"cinnamomum-zeylanicum", q:"Cinnamomum verum", bin:"Cinnamomum zeylanicum", common:"Ceylon cinnamon",  wiki:"Cinnamomum verum",     conn:65 },
+      { slug:"datura-stramonium", q:"Datura stramonium",     bin:"Datura stramonium",     common:"Jimsonweed",       wiki:"Datura stramonium",    conn:217 },
+      { slug:"croton-tiglium", q:"Croton tiglium",        bin:"Croton tiglium",        common:"Purging croton",   wiki:"Croton tiglium",       conn:168 },
+      { slug:"rosa-centifolia", q:"Rosa centifolia",       bin:"Rosa centifolia",       common:"Cabbage rose",     wiki:"Rosa × centifolia",    conn:31 },
+      { slug:"citrus-limonum", q:"Citrus limon",        bin:"Citrus limonum",        common:"Lemon",            wiki:"Lemon",                conn:293 },
+      { slug:"ipomoea-purga", q:"Ipomoea purga",         bin:"Ipomoea purga",         common:"Jalap",            wiki:"Ipomoea purga",        conn:25 },
+      { slug:"verbascum-phlomoides", q:"Verbascum phlomoides",  bin:"Verbascum phlomoides",  common:"Orange mullein",   wiki:"Verbascum phlomoides", conn:51 },
+      { slug:"inula-helenium", q:"Inula helenium",        bin:"Inula helenium",        common:"Elecampane",       wiki:"Inula helenium",       conn:269 },
+      { slug:"tussilago-farfara", q:"Tussilago farfara",     bin:"Tussilago farfara",     common:"Coltsfoot",        wiki:"Tussilago farfara",    conn:213 },
+      { slug:"levisticum-officinale", q:"Levisticum officinale", bin:"Levisticum officinale", common:"Lovage",           wiki:"Levisticum officinale",conn:116 },
+      { slug:"anacyclus-pyrethrum", q:"Anacyclus pyrethrum",   bin:"Anacyclus pyrethrum",   common:"Pellitory",        wiki:"Anacyclus pyrethrum",  conn:107 },
+      { slug:"erythraea-centaurium", q:"Centaurium erythraea",  bin:"Erythraea centaurium",  common:"Common centaury",  wiki:"Centaurium erythraea", conn:71 },
+      { slug:"citrus-vulgaris", q:"Citrus aurantium",       bin:"Citrus vulgaris",       common:"Bitter orange",    wiki:"Bitter orange",        conn:413 },
+      { slug:"rubus-idaeus", q:"Rubus idaeus",          bin:"Rubus idaeus",          common:"Raspberry",        wiki:"Rubus idaeus",         conn:234 },
+      { slug:"prunus-cerasus", q:"Prunus cerasus",        bin:"Prunus cerasus",        common:"Sour cherry",      wiki:"Prunus cerasus",       conn:158 },
+      { slug:"pirus-malus", q:"Malus domestica",           bin:"Pirus malus",           common:"Apple",            wiki:"Malus domestica",      conn:239 },
+      { slug:"cydonia-vulgaris", q:"Cydonia oblonga",      bin:"Cydonia vulgaris",      common:"Quince",           wiki:"Cydonia oblonga",      conn:172 },
+      { slug:"quercus-sessiliflora", q:"Quercus petraea Liebl.",  bin:"Quercus sessiliflora",  common:"Sessile oak",      wiki:"Quercus petraea",      conn:28 },
+      { slug:"cnicus-benedictus", q:"Centaurea benedicta",     bin:"Cnicus benedictus",     common:"Blessed thistle",  wiki:"Centaurea benedicta",  conn:99 },
+      { slug:"chrysanthemum-roseum", q:"Tanacetum coccineum",  bin:"Chrysanthemum roseum",  common:"Painted daisy",    wiki:"Tanacetum coccineum",  conn:63 }
     ];
 
     var SHOW = 8;                 // cards rendered per visit
@@ -102,7 +102,7 @@
       pick.forEach(function (sp, i) {
         var plate = document.createElement("a");
         plate.className = "tab-plate";
-        plate.href = "Explore.html?q=" + encodeURIComponent(sp.bin);
+        plate.href = "Explore.html?q=" + encodeURIComponent(sp.q || sp.bin);
         plate.setAttribute("aria-label", "Explore " + sp.bin + " (" + sp.common + ")");
 
         var box = document.createElement("div");
@@ -132,7 +132,7 @@
         lat.textContent = sp.bin;
         var tc = document.createElement("div");
         tc.className = "mono-cap tc";
-        tc.textContent = sp.common + " · " + sp.conn + " connections";
+        tc.textContent = sp.common + (sp.conn ? " · " + sp.conn.toLocaleString("en-US") + " connections" : "");
         cap.appendChild(lat);
         cap.appendChild(tc);
 
@@ -148,131 +148,105 @@
   })();
   
 
-    // ─── Pure-SVG graph renderer. No cytoscape, no library quirks ───
-
-    // Ontology data + graph helpers come from the shared file (ontology-data.js),
-    // which is the single source to swap when the real ontology is wired in.
-    const { NODES, EDGES, ROLE_COLOR, neighborhood, findByLabel, prettyPredicate } = window.POPPY;
+    // ─── Landing graph teaser + search (full knowledge graph via poppy-kg.js) ───
+    const KG = window.POPPY_KG;
+    const { ROLE_COLOR } = window.POPPY;
+    const MAX_NEIGHBOURS = 24;    // keep the teaser readable for high-degree entities
 
     let lastSub = null;
-    let currentCenter = null;
 
     // Home's graph is a landing teaser; clicking a node opens it in Explore's knowledge graph.
     function onGraphNodeClick(id) { window.location.href = "Explore.html?q=" + encodeURIComponent(id); }
 
+    function trimSub(sub, max) {
+      const c = sub.center, conn = window.POPPY.connectionCount;
+      const neigh = sub.nodes.filter((n) => n.id !== c);
+      if (neigh.length <= max) return 0;
+      // a varied sample: best-connected of each concept first, round-robin across concepts
+      const byRole = {};
+      neigh.sort((a, b) => conn(b.id) - conn(a.id)).forEach((n) => (byRole[n.role] = byRole[n.role] || []).push(n));
+      const keep = { [c]: true }, roles = Object.keys(byRole);
+      for (let i = 0, k = 0; k < max && i < neigh.length; i++) {
+        roles.forEach((r) => { if (k < max && byRole[r][i]) { keep[byRole[r][i].id] = true; k++; } });
+      }
+      sub.nodes = sub.nodes.filter((n) => keep[n.id]);
+      sub.edges = sub.edges.filter((e) => keep[e.source] && keep[e.target]);
+      return neigh.length - max;
+    }
+
     function renderSubgraph(sub, opts) {
       lastSub = sub;
       window.POPPY_GRAPH.renderSubgraph(document.getElementById("graph"), sub, { onNodeClick: onGraphNodeClick });
-
-      // caption + status
-      const role = sub.role || "";
+      const role = (window.POPPY.ROLE_LABEL[sub.role] || sub.role || "");
       const ex = opts && opts.example;
+      const total = window.POPPY.connectionCount(sub.center);
       document.getElementById("graph-caption").innerHTML =
         (ex ? `<span style="color:var(--umber); font-family:var(--mono); font-size:11px; letter-spacing:0.16em; text-transform:uppercase; margin-right:10px;">An example ❦</span>` : "") +
-        `Centered on <em>${sub.label}</em>` +
-        (sub.common ? ` <span style="color:var(--umber)">· ${sub.common}</span>` : "") +
-        ` <span style="color:var(--umber); font-style:normal; font-family:var(--mono); font-size:11px; letter-spacing:0.18em; text-transform:uppercase; margin-left:8px;">${role}</span>`;
-      document.getElementById("msg").textContent = ex
-        ? `${sub.nodes.length} entities · ${sub.edges.length} relationships — search above, or click any circle, to explore your own.`
-        : `Showing ${sub.nodes.length} entities and ${sub.edges.length} relationships. Click any circle to refocus.`;
+        `Centered on <em>${esc(sub.label)}</em>` +
+        ` <span style="color:var(--umber); font-style:normal; font-family:var(--mono); font-size:11px; letter-spacing:0.18em; text-transform:uppercase; margin-left:8px;">${esc(role)}</span>`;
+      document.getElementById("msg").textContent =
+        `${total.toLocaleString()} direct connections` +
+        (sub.nodes.length - 1 < total ? ` — a sample of ${sub.nodes.length - 1} shown.` : ".") +
+        " Click any circle, or Explore further, for the full register.";
     }
 
+    // load an entity from the full graph and draw its (sampled) neighbourhood
     function focusOn(id, opts) {
       opts = opts || {};
-      const sub = neighborhood(id);
-      if (!sub) return;
-      currentCenter = id;
-      if (!opts.example) document.getElementById("search").value = sub.label;
-      // point "Explore further" at this entity's register
-      const ef = document.getElementById("explore-further");
-      if (ef) ef.href = "Explore.html?q=" + encodeURIComponent(id);
-      document.body.classList.add("graph-active");
-      // unhide BEFORE rendering so clientWidth/clientHeight read correctly
-      const wrap = document.getElementById("graph-wrap");
-      wrap.hidden = false;
-      // give the browser one frame to lay out the now-visible container
-      requestAnimationFrame(() => {
-        renderSubgraph(sub, opts);
-        if (!opts.example) {   // an auto-example stays put in the hero; a real pick scrolls into view
-          const rect = wrap.getBoundingClientRect();
-          if (rect.top > window.innerHeight * 0.6) {
-            window.scrollTo({ top: window.scrollY + rect.top - 100, behavior: "smooth" });
-          }
-        }
-      });
+      return Promise.all([KG.get(id), KG.meta()]).then(([rec, meta]) => {
+        if (!rec) return;
+        KG.inject(id, rec, meta);
+        const sub = window.POPPY.neighborhood(id);
+        if (!sub) return;
+        trimSub(sub, MAX_NEIGHBOURS);
+        if (!opts.example) document.getElementById("search").value = sub.label;
+        const ef = document.getElementById("explore-further");
+        if (ef) ef.href = "Explore.html?q=" + encodeURIComponent(id);
+        document.body.classList.add("graph-active");
+        const wrap = document.getElementById("graph-wrap");
+        wrap.hidden = false;   // unhide BEFORE rendering so clientWidth/clientHeight read correctly
+        requestAnimationFrame(() => renderSubgraph(sub, opts));
+      }).catch(() => {});      // the teaser is decorative — fail quietly
     }
+
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
     function runSearch(q) {
       const query = (q || document.getElementById("search").value || "").trim();
-      if (!query) { document.getElementById("msg").textContent = "Type a plant name, compound, or target."; return; }
+      if (!query) { document.getElementById("msg").textContent = "Type a plant name, compound, target, or trial."; return; }
       window.location.href = "Explore.html?q=" + encodeURIComponent(query);   // explore lives on Explore
     }
 
-    // ─── Search + autosuggest ──────────────────────────────────────────
-    // Tier 1: all ~45k plants, lazy-loaded from plants_index.json on first focus.
-    // Tier 2: curated compounds / targets / citations already in memory (window.POPPY.NODES).
+    // ─── Search + autosuggest over every entity in the graph ───────────
     (function () {
       const input = document.getElementById("search");
       const box = document.getElementById("suggest");
       const btn = document.getElementById("searchBtn");
       if (!input || !box) return;
 
-      const CURATED = Object.keys(NODES).map((id) => ({
-        id, name: NODES[id].label, common: NODES[id].common || "", role: NODES[id].role || "", source: "curated",
-      }));
-      const curatedLabels = new Set(CURATED.map((e) => e.name.toLowerCase()));
-
-      let PLANTS = null, loading = false;
-      function loadPlants() {
-        if (PLANTS || loading) return;
-        loading = true;
-        fetch("data/plants_index.json")
-          .then((r) => (r.ok ? r.json() : []))
-          .then((a) => { PLANTS = a || []; if (document.activeElement === input && input.value.trim()) render(input.value); })
-          .catch(() => { PLANTS = []; });   // degrade gracefully → curated-only suggestions
-      }
-
-      let items = [], active = -1;
-      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-      const rank = (name, q) => { name = name.toLowerCase(); return name === q ? 0 : name.indexOf(q) === 0 ? 1 : 2; };
-
-      function build(q) {
-        q = q.toLowerCase();
-        const out = [];
-        CURATED.forEach((e) => {
-          if (e.name.toLowerCase().includes(q) || (e.common && e.common.toLowerCase().includes(q)))
-            out.push({ ...e, s: rank(e.name, q) - 0.5, nc: 1e9 });   // curated float to top within a tier
-        });
-        if (PLANTS) {
-          for (let i = 0; i < PLANTS.length; i++) {
-            const p = PLANTS[i];
-            if (curatedLabels.has((p.name || "").toLowerCase())) continue;   // dedupe vs curated
-            if ((p.name || "").toLowerCase().includes(q))
-              out.push({ id: p.id, name: p.name, common: "", role: "Plant", source: "plant", s: rank(p.name, q), nc: p.nc || 0, trials: p.trials || 0 });
-          }
-        }
-        out.sort((a, b) => (a.s - b.s) || (b.nc - a.nc) || a.name.localeCompare(b.name));
-        return { list: out.slice(0, 10), total: out.length };
-      }
+      let items = [], active = -1, seq = 0;
 
       function render(val) {
         const q = (val || "").trim();
         if (q.length < 2) return close();
-        const r = build(q); items = r.list; active = -1;
-        if (!items.length) return close();
-        const rows = items.map((it, i) => {
-          const color = (ROLE_COLOR && ROLE_COLOR[it.role]) || "var(--umber)";
-          const common = it.common ? `<span class="s-common">${esc(it.common)}</span>` : "";
-          let meta = "";
-          if (it.source === "plant" && it.nc)
-            meta = `<span class="s-meta">${it.nc} link${it.nc === 1 ? "" : "s"}${it.trials ? ` · ${it.trials} trial${it.trials === 1 ? "" : "s"}` : ""}</span>`;
-          return `<li role="option" data-i="${i}"><span class="s-dot" style="background:${color}"></span>`
-               + `<span class="s-name">${esc(it.name)}${common}</span>${meta}<span class="s-type">${esc(it.role)}</span></li>`;
-        });
-        const more = r.total - items.length;
-        if (more > 0) rows.push(`<li class="s-more" aria-disabled="true">+${more.toLocaleString()} more — keep typing to narrow</li>`);
-        box.innerHTML = rows.join("");
-        box.hidden = false; input.setAttribute("aria-expanded", "true");
+        const my = ++seq;
+        KG.search(q, 10).then((r) => {
+          if (my !== seq || document.activeElement !== input) return;   // stale response
+          items = r.list; active = -1;
+          if (!items.length) return close();
+          const rows = items.map((it, i) => {
+            const color = (ROLE_COLOR && ROLE_COLOR[it.role]) || "var(--umber)";
+            const alt = it.viaAlt && it.alt ? `<span class="s-common">${esc(it.alt)}</span>` : "";
+            const meta = it.deg ? `<span class="s-meta">${it.deg.toLocaleString()} link${it.deg === 1 ? "" : "s"}</span>` : "";
+            const type = window.POPPY.ROLE_LABEL[it.role] || it.role;
+            return `<li role="option" data-i="${i}"><span class="s-dot" style="background:${color}"></span>`
+                 + `<span class="s-name">${esc(it.name)}${alt}</span>${meta}<span class="s-type">${esc(type)}</span></li>`;
+          });
+          const more = r.total - items.length;
+          if (more > 0) rows.push(`<li class="s-more" aria-disabled="true">+${more.toLocaleString()} more — keep typing to narrow</li>`);
+          box.innerHTML = rows.join("");
+          box.hidden = false; input.setAttribute("aria-expanded", "true");
+        }).catch(() => close());
       }
       function close() { box.hidden = true; box.innerHTML = ""; items = []; active = -1; input.setAttribute("aria-expanded", "false"); }
       function setActive(i) {
@@ -284,10 +258,10 @@
       function choose(it) {
         if (!it) return;
         input.value = it.name; close();
-        window.location.href = "Explore.html?q=" + encodeURIComponent(it.source === "curated" ? it.id : it.name);
+        window.location.href = "Explore.html?q=" + encodeURIComponent(it.id);
       }
 
-      input.addEventListener("focus", loadPlants);
+      input.addEventListener("focus", () => { KG.meta(); });   // warm the meta fetch
       let t;
       input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => render(input.value), 70); });
       input.addEventListener("keydown", (e) => {
@@ -298,7 +272,7 @@
         else if (e.key === "Escape") { close(); }
       });
       box.addEventListener("mousedown", (e) => {   // mousedown beats input blur
-        const li = e.target.closest("li"); if (!li) return;
+        const li = e.target.closest("li"); if (!li || !li.dataset.i) return;
         e.preventDefault(); choose(items[+li.dataset.i]);
       });
       input.addEventListener("blur", () => setTimeout(close, 120));
@@ -308,28 +282,34 @@
         if (c.id === "surprise") return;
         c.addEventListener("click", () => { input.value = c.dataset.q; runSearch(c.dataset.q); });
       });
-      // "Surprise me" → a random curated species' graph, instantly (rich + no fetch)
+      // "Surprise me" → one of the best-connected plants in the graph
       const surpriseBtn = document.getElementById("surprise");
       if (surpriseBtn) surpriseBtn.addEventListener("click", () => {
-        const pool = CURATED.filter((e) => e.role === "Plant");
-        if (!pool.length) return;
-        let pick = pool[Math.floor(Math.random() * pool.length)];
-        for (let i = 0; i < 6 && pick.id === currentCenter; i++) pick = pool[Math.floor(Math.random() * pool.length)];
-        close(); window.location.href = "Explore.html?q=" + encodeURIComponent(pick.id);
+        KG.meta().then((m) => {
+          const pool = (m.featured && m.featured.plants) || [];
+          if (!pool.length) return;
+          close();
+          window.location.href = "Explore.html?q=" + encodeURIComponent(pool[Math.floor(Math.random() * pool.length)]);
+        });
       });
     })();
 
-    // Deep-link: Home.html?q=<id|label> opens the graph centered on that entity
-    // (used by the Explore page rows to close the overview → focus loop).
+    // Landing: Home.html?q=<id|name> centres the teaser on that entity, else a live example.
     (function () {
       let q = null;
       try { q = new URLSearchParams(window.location.search).get("q"); } catch (e) {}
-      const id = q && findByLabel(q);
-      if (id) focusOn(id);
-      else focusOn("papaver-somniferum", { example: true });   // show a live example graph on landing
+      KG.resolve(q || "Papaver somniferum").then((id) => { if (id) focusOn(id, { example: !q }); });
     })();
 
-    // "What can you ask POPPy?" cards → run the question live on a concrete curated example
+    // headline numbers come from the exported graph's meta.json (static values are a fallback)
+    KG.meta().then((m) => {
+      document.querySelectorAll("[data-count]").forEach((el) => {
+        const v = m.counts && m.counts[el.getAttribute("data-count")];
+        if (typeof v === "number") el.textContent = v.toLocaleString("en-US");
+      });
+    }).catch(() => {});
+
+    // "What can you ask POPPy?" cards → open the worked example in Explore
     document.querySelectorAll(".ask-card[data-example]").forEach((card) => {
       const go = () => {
         const exId = card.getAttribute("data-example");
@@ -348,7 +328,7 @@
       clearTimeout(resizeT);
       resizeT = setTimeout(() => { if (lastSub) renderSubgraph(lastSub); }, 150);
     });
-  
+
 
     // ─── Botanical plate rotator ───
     (function () {

@@ -7,51 +7,38 @@
       var msg = document.getElementById("reg-msg");
       var input = document.getElementById("reg-search");
       var currentId = null;
-      // ---- full-ontology browse: search all plants, lazy-load shards ----
-      var FULL = [], FULL_BY_ID = {}, COMP_CACHE = {}, pendingQ = null;
-      function djb2(s){var h=5381;for(var i=0;i<s.length;i++){h=((h*33)^s.charCodeAt(i))&0xFFFFFFFF;}return h&255;}
-      fetch("data/plants_index.json").then(function(r){return r.ok?r.json():[];}).then(function(a){
-        FULL=a||[]; for(var i=0;i<FULL.length;i++){FULL_BY_ID[FULL[i].id]=FULL[i];}
-        if(pendingQ){var want=pendingQ;pendingQ=null;var pid=fullFindPlant(want);
-          if(pid){loadFullPlant(pid);}
-          else{msg.textContent='No entry for "'+want+'".';render("papaver-somniferum");}}
-      }).catch(function(){if(pendingQ){msg.textContent='Could not load the entity index.';pendingQ=null;}});
-      function fullFindPlant(q){
-        q=String(q||"").toLowerCase().trim(); if(!q)return null;
-        if(FULL_BY_ID[q])return q;
-        var partial=null;
-        for(var i=0;i<FULL.length;i++){var nm=(FULL[i].name||"").toLowerCase();
-          if(nm===q)return FULL[i].id; if(!partial&&nm.indexOf(q)!==-1)partial=FULL[i].id;}
-        return partial;
+      var KG = window.POPPY_KG;
+      var ROW_CAP = 100;           // rows shown per concept group before "show all"
+      var expanded = {};           // role -> true once the user asked for every row
+
+      // ── full knowledge graph: resolve any entity (plant, compound, target, effect, trial,
+      //    paper) and load its neighbourhood from the sharded data layer (poppy-kg.js) ──
+      var loadSeq = 0;
+      function loadEntity(id, opts) {
+        opts = opts || {};
+        var seq = ++loadSeq;
+        msg.textContent = "Loading…";
+        root.innerHTML = '<section class="register"><div class="reg-empty">Loading…</div></section>';
+        currentId = null;   // don't let stale data linger while shards load
+        return Promise.all([KG.get(id), KG.meta()]).then(function (r) {
+          if (seq !== loadSeq) return;          // a newer request superseded this one
+          var rec = r[0];
+          if (!rec) { msg.textContent = 'No entry for "' + id + '".'; renderEmpty(); return; }
+          KG.inject(id, rec, r[1]);
+          expanded = {};
+          render(id, opts);
+        }).catch(function () {
+          if (seq === loadSeq) msg.textContent = "Could not load this entry — please try again.";
+        });
       }
-      function fetchCompShard(b){
-        if(COMP_CACHE[b])return Promise.resolve(COMP_CACHE[b]);
-        return fetch("data/compounds/"+b+".json").then(function(r){return r.ok?r.json():{};})
-          .then(function(j){COMP_CACHE[b]=j;return j;}).catch(function(){COMP_CACHE[b]={};return {};});
-      }
-      function loadFullPlant(pid){
-        var meta=FULL_BY_ID[pid]||{name:pid};
-        msg.textContent="Loading "+(meta.name||pid)+"...";
-        root.innerHTML='<section class="register"><div class="reg-empty">Loading…</div></section>';
-        currentId=null;   // don't let stale data linger while shards load
-        fetch("data/plant_edges/"+djb2(pid)+".json").then(function(r){return r.ok?r.json():{};}).then(function(ed){
-          var cids=ed[pid]||[], bk={}; cids.forEach(function(c){bk[djb2(c)]=true;});
-          return Promise.all(Object.keys(bk).map(fetchCompShard)).then(function(){
-            var N=window.POPPY.NODES, E=window.POPPY.EDGES;
-            N[pid]={label:meta.name||pid, role:"Plant",
-              props:[["clinicalTrialCount",String(meta.trials||0)],["compoundCount",String(cids.length)]]};
-            cids.forEach(function(c){
-              var rec=(COMP_CACHE[djb2(c)]||{})[c];
-              if(!N[c]){var p=[];
-                if(rec){if(rec.formula)p.push(["hasMolecularFormula",rec.formula]);
-                        if(rec.mw)p.push(["hasMolecularWeight",rec.mw]);
-                        if(rec.inchikey)p.push(["hasInChIKey",rec.inchikey]);}
-                N[c]={label:(rec&&rec.name)||c, role:"Compound", props:p};}
-              if(!E.some(function(e){return e.s===pid&&e.t===c;}))E.push({s:pid,t:c,p:"hasCompound"});
-            });
-            msg.textContent=""; render(pid);
-          });
-        }).catch(function(){msg.textContent="Could not load "+(meta.name||pid)+".";});
+      function lookup(q) {
+        var query = (q || input.value || "").trim();
+        if (!query) { msg.textContent = "Type a name to look up."; return; }
+        msg.textContent = "Searching…";
+        KG.resolve(query).then(function (id) {
+          if (id) loadEntity(id);
+          else msg.textContent = 'No entry for "' + query + '".';
+        }).catch(function () { msg.textContent = "Search is unavailable right now — please try again."; });
       }
 
 
@@ -90,7 +77,13 @@
       }
       // delegate (root persists across re-renders)
       root.addEventListener("click", function (e) {
-        if (e.target.closest("#dl-csv") && currentId) downloadCSV(currentId);
+        if (e.target.closest("#dl-csv") && currentId) { downloadCSV(currentId); return; }
+        var more = e.target.closest("[data-expand]");
+        if (more && currentId) { expanded[more.getAttribute("data-expand")] = true; render(currentId, { keepScroll: true }); return; }
+        var link = e.target.closest("a.name-link[data-id]");
+        if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+          e.preventDefault(); loadEntity(link.getAttribute("data-id"));
+        }
       });
 
       function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
@@ -107,9 +100,22 @@
 
       // DOI link (research/citation entities only) — resolves at doi.org
       function doiLink(n) {
-        if (n.role !== "Citation" || !n.doi) return "";
-        return '<a class="doi-link" href="https://doi.org/' + esc(n.doi) + '" target="_blank" rel="noopener">doi:'
+        if (n.role !== "Citation") return "";
+        if (n.doi) return '<a class="doi-link" href="https://doi.org/' + esc(n.doi) + '" target="_blank" rel="noopener">doi:'
              + esc(n.doi) + '<span class="ext">\u2197</span></a>';
+        if (n.nct) return '<a class="doi-link" href="https://clinicaltrials.gov/study/' + esc(n.nct) + '" target="_blank" rel="noopener">ClinicalTrials.gov '
+             + esc(n.nct) + '<span class="ext">\u2197</span></a>';
+        return "";
+      }
+      // attribute value: external identifiers become links, everything else is text
+      function attrValue(v) {
+        v = String(v);
+        if (/^https?:\/\//.test(v)) {
+          var m = v.match(/(?:CHEBI_|compound\/|drugs\/|entry\/|id=)?([A-Za-z]*\d[\w.]*)$/);
+          var txt = v.indexOf("CHEBI_") !== -1 ? "CHEBI:" + v.split("CHEBI_")[1] : (m ? m[1] : v);
+          return '<a href="' + esc(v) + '" target="_blank" rel="noopener">' + esc(txt) + '<span class="ext">\u2197</span></a>';
+        }
+        return esc(v);
       }
 
       // Inline multiomics tags — surfaces the NCBI gene-layer attributes
@@ -146,7 +152,8 @@
         try { history.replaceState(null, "", "Explore.html?q=" + encodeURIComponent(id)); } catch (e) {}
       }
 
-      function render(id) {
+      function render(id, opts) {
+        opts = opts || {};
         var subject = NODES[id];
         if (!subject) { renderEmpty(); return; }
         currentId = id;
@@ -176,10 +183,10 @@
               + '<span class="mono-cap" style="opacity:0.85">' + esc(ROLE_LABEL[subject.role] || subject.role) + '</span></span>';
         html += '<h1>' + esc(subject.label) + '</h1>';
         if (subject.common) html += '<div class="common">' + esc(subject.common) + '</div>';
-        if (subject.role === "Citation" && subject.doi) {
-          html += '<div class="doi"><a href="https://doi.org/' + esc(subject.doi) + '" target="_blank" rel="noopener">doi:'
-                + esc(subject.doi) + '<span class="ext">\u2197</span></a></div>';
+        if (subject.role === "Citation" && (subject.doi || subject.nct)) {
+          html += '<div class="doi">' + doiLink(subject) + '</div>';
         }
+        if (subject.role === "Target") html += geneTags(subject);
         html += '<div class="meta">';
         html += '<span class="count"><b>' + totalConn + '</b> direct connection' + (totalConn === 1 ? "" : "s") + ' across ' + Object.keys(groups).length + ' concept' + (Object.keys(groups).length === 1 ? "" : "s") + '</span>';
         html += '<button class="dl-link" id="dl-csv" type="button">Download as CSV ↓</button>';
@@ -204,7 +211,8 @@
           html += '<div class="attrs-head">Recorded attributes</div>';
           html += '<div class="attrs-list">';
           subject.props.forEach(function (pair) {
-            html += '<div class="attrs-row"><div class="k">' + esc(pair[0]) + '</div><div class="v">' + esc(pair[1]) + '</div></div>';
+            if (pair[0] === "hasGene" || pair[0] === "hasUniProt" || pair[0] === "hasProtein") return;
+            html += '<div class="attrs-row"><div class="k">' + esc(pair[0]) + '</div><div class="v">' + attrValue(pair[1]) + '</div></div>';
           });
           html += '</div>';
           html += '</div>';
@@ -230,39 +238,52 @@
                   + '<span class="tally">' + rows.length + ' linked</span>'
                   + '</div>';
 
-            // alphabetical within a concept for a true register feel
-            rows.sort(function (a, b) { return NODES[a.id].label.localeCompare(NODES[b.id].label); });
+            // best-connected first (then alphabetical); long groups are capped until expanded
+            rows.sort(function (a, b) {
+              return (P.connectionCount(b.id) - P.connectionCount(a.id)) || NODES[a.id].label.localeCompare(NODES[b.id].label);
+            });
+            var shown = expanded[role] ? rows : rows.slice(0, ROW_CAP);
 
-            rows.forEach(function (rel) {
+            shown.forEach(function (rel) {
               var n = NODES[rel.id];
               var pred = P.prettyPredicate(rel.predicate);
               var arrow = rel.dir === "out" ? "▸" : "◂";
               var conn = P.connectionCount(rel.id);
               html += '<div class="reg-row">';
               html += '<div class="pred"><span class="arrow">' + arrow + '</span> ' + esc(pred) + '</div>';
-              html += '<div class="name"><a class="name-link" href="Explore.html?q=' + encodeURIComponent(rel.id) + '">' + nameCell(n) + '</a>' + (doiLink(n) ? '<br>' + doiLink(n) : '') + geneTags(n) + '</div>';
+              html += '<div class="name"><a class="name-link" data-id="' + esc(rel.id) + '" href="Explore.html?q=' + encodeURIComponent(rel.id) + '">' + nameCell(n) + '</a>' + (doiLink(n) ? '<br>' + doiLink(n) : '') + geneTags(n) + '</div>';
               html += '<div class="conn"><span class="dot" style="background:' + color + '"></span>' + conn + ' connection' + (conn === 1 ? "" : "s") + '</div>';
               html += '</div>';
             });
+            if (shown.length < rows.length) {
+              html += '<div class="reg-row reg-more"><button type="button" class="dl-link" data-expand="' + role + '">Show all '
+                    + rows.length.toLocaleString() + ' ' + esc((ROLE_LABEL[role] || role).toLowerCase()) + ' entries ↓</button></div>';
+            }
             html += '</div>';
           });
         }
         html += '</section>';
 
+        var y = window.scrollY;
         root.innerHTML = html;
         renderGraph(id, subject);
-        window.scrollTo({ top: 0, behavior: "auto" });
+        window.scrollTo({ top: opts.keepScroll ? y : 0, behavior: "auto" });
         resolveMedia(subject);
       }
 
       // ── interactive knowledge graph for the focused entity (shared graph.js) ──
-      function onGraphNode(nid) { if (NODES[nid]) render(nid); }   // refocus in-page
-      function trimSub(sub, max) {   // cap neighbours so high-degree plants stay readable
+      function onGraphNode(nid) { if (nid !== currentId) loadEntity(nid); }   // refocus in-page
+      function trimSub(sub, max) {   // cap neighbours so high-degree entities stay readable
         var c = sub.center, neigh = sub.nodes.filter(function (n) { return n.id !== c; });
         if (neigh.length <= max) return 0;
+        // sample across concepts (best-connected of each first) so one type can't crowd out the rest
         neigh.sort(function (a, b) { return P.connectionCount(b.id) - P.connectionCount(a.id); });
-        var keep = {}; keep[c] = true;
-        neigh.slice(0, max).forEach(function (n) { keep[n.id] = true; });
+        var byRole = {}, roles = [];
+        neigh.forEach(function (n) { if (!byRole[n.role]) { byRole[n.role] = []; roles.push(n.role); } byRole[n.role].push(n); });
+        var keep = {}, k = 0; keep[c] = true;
+        for (var i = 0; k < max && i < neigh.length; i++) {
+          roles.forEach(function (r) { if (k < max && byRole[r][i]) { keep[byRole[r][i].id] = true; k++; } });
+        }
         sub.nodes = sub.nodes.filter(function (n) { return keep[n.id]; });
         sub.edges = sub.edges.filter(function (e) { return keep[e.source] && keep[e.target]; });
         return neigh.length - max;
@@ -273,10 +294,10 @@
         var sub = window.POPPY.neighborhood(id);
         if (!sub) { gc.innerHTML = ""; if (cap) cap.innerHTML = "No connections to graph yet."; return; }
         var total = sub.nodes.length - 1;
-        var omitted = trimSub(sub, 32);
+        var omitted = trimSub(sub, 28);
         window.POPPY_GRAPH.renderSubgraph(gc, sub, { onNodeClick: onGraphNode });
         if (cap) cap.innerHTML = 'Centered on <em>' + esc(subject.label) + '</em> · '
-          + (omitted ? 'showing the ' + (total - omitted) + ' best-connected of ' + total + ' neighbours'
+          + (omitted ? 'showing a sample of ' + (total - omitted) + ' of ' + total + ' neighbours'
                      : sub.edges.length + ' relationship' + (sub.edges.length === 1 ? '' : 's'))
           + ' — click any circle to refocus.';
       }
@@ -303,9 +324,10 @@
         // Compounds: PubChem renders a structure by chemical name directly — no
         // lookup round-trip needed, just point the <img> at the PUG REST endpoint.
         if (subject.role === "Compound") {
-          var name = subject.pubchem || subject.label;
-          setPlate(fig, "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/"
-            + encodeURIComponent(name) + "/PNG");
+          var ik = propVal(subject, "InChIKey");
+          setPlate(fig, ik
+            ? "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey/" + encodeURIComponent(ik) + "/PNG"
+            : "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/" + encodeURIComponent(subject.label) + "/PNG");
           return;
         }
 
@@ -335,16 +357,6 @@
           + 'Look up an entity above to see its register of connections.</div></section>';
       }
 
-      function lookup(q) {
-        var query = (q || input.value || "").trim();
-        if (!query) { msg.textContent = "Type a name to look up."; return; }
-        var id = P.findByLabel(query);
-        if (id) { render(id); return; }
-        var fid = fullFindPlant(query);
-        if (fid) { loadFullPlant(fid); return; }
-        msg.textContent = 'No entry for "' + query + '".';
-      }
-
       document.getElementById("reg-search-btn").addEventListener("click", function () { lookup(); });
       input.addEventListener("keydown", function (e) { if (e.key === "Enter") lookup(); });
       document.querySelectorAll(".reg-chips .chip").forEach(function (c) {
@@ -360,17 +372,9 @@
         }, 200);
       });
 
-      // initial: ?q= from the Home "Explore further" button, else a sensible default
+      // initial: ?q= (an id or a name, from Home / links) else a sensible default
       var q = null;
       try { q = new URLSearchParams(window.location.search).get("q"); } catch (e) {}
-      var cur = q && P.findByLabel(q);
-      if (cur) { render(cur); }
-      else if (q) {
-        // non-curated plant: show a loading state — NOT the default — and resolve via the index
-        msg.textContent = "Loading " + q + "…";
-        root.innerHTML = '<section class="register"><div class="reg-empty">Loading…</div></section>';
-        var fid = fullFindPlant(q);                       // by name/id, once the index is ready
-        if (fid) loadFullPlant(fid); else pendingQ = q;   // else resolve when plants_index loads
-      } else { render("papaver-somniferum"); }
+      lookup(q || "Papaver somniferum");
     })();
   

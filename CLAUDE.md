@@ -30,23 +30,29 @@ distinguishable** from existing phytotherapy resources — especially **COCONUT*
 | Path | What |
 |---|---|
 | `website/` | The live static site. **No build step, no framework.** Pages are **content-only HTML** (refactored 2026-06-24); styles/scripts live in their own files: shared `poppy.css` + per-page `<Page>.css` + per-page `<Page>.js` (`botanical-margins.js` is kept inlined as the known-good state). `Home.html` is the entry point. See `website/BUILD-NOTES.md`. |
-| `website/data/` | Sharded JSON the Explore page lazy-loads: `plants_index.json` (~5 MB search index), `plant_edges/` (~43 MB), `compounds/` (~65 MB). Shard key `djb2(plantId)&255`. |
-| `website/ontology-data.js` | Single source of truth for the in-page graph (`window.POPPY` with `NODES`/`EDGES`). |
-| `website/poppy-ontology-real.js` | 24-species curated subset regenerated from the canonical RDF (small, committed). |
+| `website/data/kg/` | The **whole knowledge graph** as static sharded JSON (~450 MB raw, ~115 MB gzipped), written by `scripts/export_website_data.py`: `e/<djb2(id)&1023>.json` entity records with labelled neighbours, `s/<prefix>.json` search shards, `c/` compact compound attributes (Download), `big/` very high-degree entities, `meta.json` counts. Read by `website/poppy-kg.js` (`window.POPPY_KG`). |
+| `website/ontology-data.js` | Shared graph helpers + colours (`window.POPPY`). `NODES`/`EDGES` start empty and hold the neighbourhood in view (filled by `POPPY_KG.inject`). No hard-coded data. |
+| `scripts/rebuild_ontology.py` | **The build.** Resumable, checkpointed port of the notebook (`--list`, `--from`, `--only`, `--force`). Checkpoints in `build/` (gitignored). |
+| `scripts/export_website_data.py` | Newest checkpoint → `website/data/kg/`. Run after any rebuild, then `cache_bust.py`. |
 | `data/ontology/poppystructure.rdf` | Hand-curated TBox scaffold (classes/properties), edited in Protégé. |
 | `data/SOURCES.md` | Every input dataset, version, access notes, and enrichment APIs. |
 | `notebooks/Ontology_Work_clean.ipynb` | End-to-end build pipeline — authoritative record of how the ontology was produced. |
 | `src/poppy/`, `scripts/`, `configs/` | Python package + CLI + YAML configs for the (modularized) build. |
 | `deploy/` | AWS EC2 provisioning (`aws-setup.sh`) + cloud-init bootstrap (`user-data.sh`). |
 
-## Data scale (`website/data/meta.json`)
+## Data scale (`website/data/kg/meta.json` — the source of truth; pages read it at runtime)
 
-Raw data layer: ~59,700 organisms · ~278,000 compounds · ~1.24 M links — but this is
-**contaminated** with non-plant organisms (the COCONUT 2.0 import skipped NCBI/POWO validation).
-**Validated plant-only counts (DATA-COUNTS.md, 2026-06-23):** **~42,000 plant taxa (Viridiplantae)
-· ~182,000 plant-associated phytochemicals.** Use these. **Scope decision:** plants only for v1;
-medicinal fungi deferred to a kingdom-typed v2 module. Non-plants (bacteria/animals/human/archaea/
-algae + fungi-for-now) are being filtered from the browse.
+Clean plant-only rebuild (2026-12-02, `build/17_chebi.rdf`): **39,645 plants · 189,023 compounds ·
+1,973 protein targets · 13,155 clinical trials (595 test a plant directly) · 73,675 papers ·
+1.46 M relationships.** Non-plant organisms are gated out at build time (offline NCBI taxdump), and
+compounds known only from non-plants are excluded on export. **Scope decision:** plants only for v1;
+medicinal fungi deferred to a kingdom-typed v2 module.
+
+Build facts worth knowing: CMAUP is loaded by the `cmaup_full` stage (all plant–ingredient links,
+targets with gene/UniProt, trials). Trials come from CMAUP + ClinicalTrials.gov and are linked to a
+compound **only** when the trial's registered interventions name it. CMAUP's "PMID" reference column
+is NOT used: many IDs resolve to unrelated papers. Papers are COCONUT's per-compound DOIs (from the SDF,
+so the build is offline after stage 02). Plant name variants ("X y L.") are merged in `final_cleanup`.
 
 ## Hosting / deploy
 

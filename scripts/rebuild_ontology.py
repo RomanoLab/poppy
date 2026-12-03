@@ -725,12 +725,6 @@ def stage_clinical_trials(ctx):
                 g.add((uri, ctx.hasNCTId, Literal(n)))
         return uri
 
-    plant_key_to_chems = defaultdict(set)
-    for chem_uri, _, plant_uri in g.triples((None, ctx.isDerivedFrom, None)):
-        pl_local = str(plant_uri).rsplit("#", 1)[-1]
-        if pl_local.startswith("Plant_"):
-            plant_key_to_chems[pl_local[len("Plant_") :]].add(chem_uri)
-
     trials = plant_links = chem_links = 0
     for _, row in tqdm(phda.iterrows(), total=len(phda), desc="clinical trials"):
         pid = str(row["Plant_ID"]).strip()
@@ -740,20 +734,19 @@ def stage_clinical_trials(ctx):
         p_uri = N[f"Plant_{sanitize_for_uri(name)}"]
         if not any(g.triples((p_uri, None, None))):
             continue
-        key = sanitize_for_uri(name)
         for ev in split_multi(row.get("Association_by_Clinical_Trials_of_Plant", "")):
             t = mint_trial(pid, ev)
             g.add((p_uri, ctx.hasClinicalStudy, t))
             trials += 1
             plant_links += 1
+        # Ingredient trials test *some* ingredient of the plant; CMAUP does not say which, so
+        # they are NOT attached to the plant's compounds (doing so fabricated compound→trial
+        # links). They hang off the plant under their own predicate (see cmaup_full).
         for ev in split_multi(row.get("Association_by_Clinical_Trials_of_Plant_Ingredients", "")):
             t = mint_trial(pid, ev)
-            g.add((p_uri, ctx.hasClinicalStudy, t))
+            g.add((p_uri, N.hasIngredientClinicalStudy, t))
             trials += 1
             plant_links += 1
-            for chem in plant_key_to_chems.get(key, []):
-                g.add((chem, ctx.hasClinicalStudy, t))
-                chem_links += 1
     save_graph(g, ctx.ckpt("04_trials.rdf"))
     return {"trials": trials, "plant_trial_links": plant_links, "chem_trial_links": chem_links}
 
@@ -1797,16 +1790,409 @@ def stage_coconut2_sdf(ctx):
     }
 
 
-def stage_references(ctx):
-    """Literature evidence from COCONUT citations: molecule → DOI → paper, with metadata.
+def _ctgov_fill(ncts, cache_path, batch=100):
+    """Title/conditions/phase/status/interventions for NCT ids from ClinicalTrials.gov API v2.
 
-    Dr. Duke's references carry no DOIs (so the drduke stage links 0 papers). COCONUT's `entries`
-    table maps molecule_id → doi, and `citations` adds title/authors/citation_text. We mint
-    `ScientificPaper` nodes from the real DOIs and attach them to existing `Chemical_<molecule_id>`
-    nodes — clean because that's the same id space the COCONUT chemicals were minted from. Only
-    compounds present in the (plant-only) graph get linked, so non-plant DOIs are naturally excluded.
+    Resumable: the JSON cache is written after every batch; ids the registry doesn't return are
+    cached as {} so they aren't re-requested.
+    """
+    cache = json.load(open(cache_path)) if Path(cache_path).exists() else {}
+    todo = [n for n in ncts if n not in cache]
+    fields = (
+        "NCTId,BriefTitle,Condition,Phase,OverallStatus,"
+        "InterventionName,InterventionOtherName,InterventionType"
+    )
+    sess = requests.Session()
+    for i in tqdm(range(0, len(todo), batch), desc="ClinicalTrials.gov"):
+        chunk = todo[i : i + batch]
+        for attempt in range(4):
+            try:
+                r = sess.get(
+                    "https://clinicaltrials.gov/api/v2/studies",
+                    params={"filter.ids": ",".join(chunk), "fields": fields, "pageSize": batch},
+                    timeout=60,
+                )
+                r.raise_for_status()
+                studies = r.json().get("studies", [])
+                break
+            except Exception as e:  # noqa: BLE001
+                log.warning("  CT.gov batch %s failed (%s), retrying", i // batch, e)
+                time.sleep(2 * (attempt + 1))
+        else:
+            continue  # leave uncached; a later run retries
+        for st in studies:
+            ps = st.get("protocolSection", {})
+            nct = ps.get("identificationModule", {}).get("nctId")
+            if not nct:
+                continue
+            ivs = ps.get("armsInterventionsModule", {}).get("interventions", [])
+            cache[nct] = {
+                "title": ps.get("identificationModule", {}).get("briefTitle", ""),
+                "conditions": ps.get("conditionsModule", {}).get("conditions", []),
+                "phases": ps.get("designModule", {}).get("phases", []),
+                "status": ps.get("statusModule", {}).get("overallStatus", ""),
+                "interventions": [iv.get("name", "") for iv in ivs if iv.get("name")],
+                "intervention_names": [
+                    n for iv in ivs for n in [iv.get("name", "")] + iv.get("otherNames", []) if n
+                ],
+            }
+        for n in chunk:
+            cache.setdefault(n, {})
+        json.dump(cache, open(cache_path, "w"))
+        time.sleep(0.3)
+    return {n: cache[n] for n in ncts if cache.get(n)}
+
+
+def stage_cmaup_full(ctx):
+    """CMAUP 2.0 loaded completely: every plant–ingredient association + the protein-target layer.
+
+    The `cmaup` stage (a faithful notebook port) under-loads CMAUP: it keeps ONE plant per compound
+    (drop_duplicates on SMILES), links compounds that already existed to Plant_<name> IRIs that
+    are never minted, and loads no targets. This stage maps CMAUP onto the existing graph instead —
+    plants by NCBI taxon id, then by binomial; compounds by InChIKey — and adds:
+      * all plant→compound associations (hasCompound / isDerivedFrom),
+      * plant family/genus,
+      * protein targets with gene symbol, UniProt, ChEMBL target id and target class,
+      * compound→target links from CMAUP's activity records (targetsPathway / pathwayTargetedBy).
+    CMAUP's Reference_ID column is NOT turned into papers: many "PMID" values there resolve to
+    unrelated articles (they look like ChEMBL document ids), so linking them would fabricate evidence.
+    New plants pass the same offline plant-only gate as the COCONUT SDF stage.
     """
     g = load_graph(ctx.ckpt("15_named_coconut.rdf"))
+    N = ctx.NS
+    tax = ctx.taxonomy() if ctx.plants_only else None
+    hasFamily, hasGene, hasUniProt = N.hasFamily, N.hasGene, N.hasUniProt
+    hasChEMBLId, hasTargetClass = N.hasChEMBLId, N.hasTargetClass
+    for prop in (hasFamily, hasGene, hasUniProt, hasChEMBLId, hasTargetClass, ctx.hasGenus):
+        if (prop, RDF.type, OWL.DatatypeProperty) not in g:
+            g.add((prop, RDF.type, OWL.DatatypeProperty))
+            g.add((prop, RDFS.label, Literal(str(prop).rsplit("#", 1)[-1])))
+    PATHWAY = find_class_by_label_or_local(g, ["Pathway"]) or N.Pathway
+
+    def read(name, **kw):
+        df = pd.read_csv(ctx.inp(*name), sep="\t", dtype=str, **kw).fillna("")
+        return df.apply(lambda c: c.str.strip())
+
+    plants = read(("CMAUPv2.0_download_Plants.txt",))
+    assoc = read(
+        ("CMAUPv2.0_download_Plant_Ingredient_Associations_allIngredients.txt",),
+        header=None,
+        names=["Plant_ID", "Ingredient_ID"],
+    )
+    ingr = read(
+        ("CMAUPv2.0_download_Ingredients_All (1).txt", "CMAUPv2.0_download_Ingredients_All.txt")
+    )
+    targets = read(("CMAUPv2.0_download_Targets.txt",))
+    acts = read(
+        ("CMAUPv2.0_download_Ingredient_Target_Associations_ActivityValues_References.txt",)
+    )
+
+    def na(v):
+        return (v or "").strip().lower() in ("", "na", "n.a.", "nan", "none", "null")
+
+    def binomial(name):
+        w = re.sub(r"[^A-Za-z× -]", " ", name or "").split()
+        return f"{w[0].lower()} {w[1].lower()}" if len(w) >= 2 else ""
+
+    # ── plants: map CMAUP Plant_ID → existing Plant node (taxon id, then binomial) or a new one
+    taxon_to_plant, name_to_plant = {}, {}
+    plant_nodes = set(g.subjects(RDF.type, N.Plant))
+    for s in plant_nodes:
+        for _, _, t in g.triples((s, ctx.hasTaxon, None)):
+            taxon_to_plant.setdefault(str(t).strip(), s)
+        for _, _, lbl in g.triples((s, RDFS.label, None)):
+            key = binomial(str(lbl))
+            if key:
+                name_to_plant.setdefault(key, s)
+
+    pid_to_plant, new_plants, dropped_plants = {}, 0, 0
+    for _, r in plants.iterrows():
+        sp_name = "" if na(r["Species_Name"]) else r["Species_Name"]
+        sp_tax = "" if na(r["Species_Tax_ID"]) else r["Species_Tax_ID"]
+        key = binomial(sp_name) or binomial(r["Plant_Name"])
+        node = taxon_to_plant.get(sp_tax) if sp_tax else None
+        node = node or (name_to_plant.get(key) if key else None)
+        if node is None:
+            if not key:
+                dropped_plants += 1
+                continue
+            if tax is not None:
+                ok = tax.is_plant_taxid(int(sp_tax)) if sp_tax.isdigit() else False
+                if not ok:
+                    verdict, _ = tax.classify_name(sp_name or r["Plant_Name"])
+                    ok = verdict == "plant" or (verdict == "unmatched" and ctx.keep_unmatched)
+                if not ok:
+                    dropped_plants += 1
+                    continue
+            label = sp_name or key.capitalize()
+            node = N["Plant_" + sanitize_for_uri(label)]
+            if (node, RDF.type, N.Plant) not in g:
+                g.add((node, RDF.type, OWL.NamedIndividual))
+                g.add((node, RDF.type, N.Plant))
+                g.add((node, RDFS.label, Literal(label)))
+                new_plants += 1
+            if sp_tax:
+                g.add((node, ctx.hasTaxon, Literal(sp_tax)))
+                taxon_to_plant[sp_tax] = node
+            name_to_plant[key] = node
+        if not na(r["Family_Name"]) and (node, hasFamily, None) not in g:
+            g.add((node, hasFamily, Literal(r["Family_Name"])))
+        if not na(r["Genus_Name"]) and (node, ctx.hasGenus, None) not in g:
+            g.add((node, ctx.hasGenus, Literal(r["Genus_Name"])))
+        pid_to_plant[r["Plant_ID"]] = node
+    log.info(
+        "  CMAUP plants mapped: %s (%s new, %s dropped)",
+        len(pid_to_plant),
+        new_plants,
+        dropped_plants,
+    )
+
+    # ── compounds: map np_id → existing compound by InChIKey, else mint (plant-associated only)
+    ik_to_chem = {}
+    for s, _, o in g.triples((None, ctx.hasInChIKey, None)):
+        ik_to_chem.setdefault(str(o).strip(), s)
+    ingr_by_id = {r["np_id"]: r for _, r in ingr.iterrows()}
+    used_ingr = set(assoc.loc[assoc["Plant_ID"].isin(pid_to_plant), "Ingredient_ID"])
+    npid_to_chem, new_chems, no_ik = {}, 0, 0
+    XREF_CHEMBL = "https://www.ebi.ac.uk/chembl/compound_report_card/{}"
+    XREF_PUBCHEM = "https://pubchem.ncbi.nlm.nih.gov/compound/{}"
+    for npid in used_ingr:
+        r = ingr_by_id.get(npid)
+        if r is None or na(r["InChIKey"]):
+            no_ik += 1
+            continue
+        ik = r["InChIKey"]
+        chem = ik_to_chem.get(ik)
+        if chem is None:
+            chem = N["Chemical_ik_" + ik.replace("-", "_")]
+            g.add((chem, RDF.type, OWL.NamedIndividual))
+            g.add((chem, RDF.type, N.ChemicalConcept))
+            smi = "" if na(r["SMILES"]) else r["SMILES"]
+            for cls in classify_smiles(smi):
+                cls_uri = ctx.PHYTOCHEM_CLASSES.get(cls)
+                if cls_uri:
+                    g.add((chem, RDF.type, cls_uri))
+            if smi:
+                g.add((chem, ctx.hasSMILES, Literal(smi)))
+                m = Chem.MolFromSmiles(smi)
+                if m is not None:
+                    g.add(
+                        (chem, ctx.hasMolecularFormula, Literal(rdMolDescriptors.CalcMolFormula(m)))
+                    )
+            g.add((chem, ctx.hasInChIKey, Literal(ik)))
+            if not na(r["MW"]):
+                try:
+                    g.add((chem, ctx.hasMolecularWeight, Literal(float(r["MW"]))))
+                except ValueError:
+                    pass
+            if not na(r["iupac_name"]):
+                g.add((chem, ctx.hasIUPACName, Literal(r["iupac_name"])))
+            label = r["pref_name"] if not na(r["pref_name"]) else (r["iupac_name"] or smi or ik)
+            g.add((chem, RDFS.label, Literal(label)))
+            ik_to_chem[ik] = chem
+            new_chems += 1
+        if not na(r["pref_name"]) and (chem, ctx.hasCommonName, None) not in g:
+            g.add((chem, ctx.hasCommonName, Literal(r["pref_name"])))
+        if not na(r["chembl_id"]):
+            g.add((chem, SKOS.exactMatch, URIRef(XREF_CHEMBL.format(r["chembl_id"]))))
+        if not na(r["pubchem_cid"]):
+            cid = r["pubchem_cid"].split(".")[0]
+            g.add((chem, SKOS.exactMatch, URIRef(XREF_PUBCHEM.format(cid))))
+        npid_to_chem[npid] = chem
+    log.info(
+        "  CMAUP compounds mapped: %s (%s new, %s without InChIKey)",
+        len(npid_to_chem),
+        new_chems,
+        no_ik,
+    )
+
+    # ── plant → compound associations
+    links = 0
+    for pid, npid in assoc[["Plant_ID", "Ingredient_ID"]].itertuples(index=False):
+        plant, chem = pid_to_plant.get(pid), npid_to_chem.get(npid)
+        if plant is None or chem is None:
+            continue
+        if (plant, ctx.hasCompound, chem) not in g:
+            g.add((plant, ctx.hasCompound, chem))
+            g.add((chem, ctx.isDerivedFrom, plant))
+            links += 1
+
+    # ── protein targets + compound → target links
+    label_to_target = {}
+    for s in g.subjects(RDF.type, PATHWAY):
+        for _, _, lbl in g.triples((s, RDFS.label, None)):
+            label_to_target.setdefault(str(lbl).strip().lower(), s)
+    tid_to_node, new_targets = {}, 0
+    for _, r in targets.iterrows():
+        pname = r["Protein_Name"] if not na(r["Protein_Name"]) else r["Gene_Symbol"]
+        if na(pname):
+            continue
+        node = label_to_target.get(pname.lower())
+        if node is None:
+            node = N["Pathway_" + sanitize_for_uri(pname)]
+            g.add((node, RDF.type, OWL.NamedIndividual))
+            g.add((node, RDF.type, PATHWAY))
+            g.add((node, RDFS.label, Literal(pname)))
+            g.add((node, ctx.hasValue, Literal(pname)))
+            label_to_target[pname.lower()] = node
+            new_targets += 1
+        for prop, col in (
+            (hasGene, "Gene_Symbol"),
+            (hasUniProt, "Uniprot_ID"),
+            (hasChEMBLId, "ChEMBL_ID"),
+            (hasTargetClass, "Target_Class_level_displayed"),
+        ):
+            if not na(r[col]) and (node, prop, None) not in g:
+                g.add((node, prop, Literal(r[col])))
+        tid_to_node[r["Target_ID"]] = node
+    tlinks = 0
+    for npid, tid in acts[["Ingredient_ID", "Target_ID"]].drop_duplicates().itertuples(index=False):
+        chem, tgt = npid_to_chem.get(npid), tid_to_node.get(tid)
+        if chem is None or tgt is None:
+            continue
+        if (chem, ctx.targetsPathway, tgt) not in g:
+            g.add((chem, ctx.targetsPathway, tgt))
+            g.add((tgt, N.pathwayTargetedBy, chem))
+            tlinks += 1
+    # ── clinical-trial evidence, rebuilt on the mapped plants ──
+    # Earlier checkpoints carry the `clinical_trials` stage's links, which hang off Plant_<name>
+    # IRIs that are often not the plant's real node and fanned every ingredient trial out to every
+    # compound of the plant (e.g. an amphetamine ADHD trial linked to 41 Tetradium compounds).
+    # Drop them and re-derive from CMAUP + ClinicalTrials.gov:
+    #   plant trials      → plant hasClinicalStudy trial (the trial tests the plant itself)
+    #   ingredient trials → compound hasClinicalStudy trial, ONLY when one of the trial's
+    #                       registered interventions names that compound of the plant (the plant
+    #                       reaches it via plant → compound → trial). Unattributable ones are dropped.
+    TRIAL = find_class_by_label_or_local(g, ["ClinicalTrial", "Clinical Trial"]) or N.ClinicalTrial
+    T_PROPS = {k: N[k] for k in ("hasCondition", "hasPhase", "hasStatus", "hasIntervention")}
+    for prop, kind in [(v, OWL.DatatypeProperty) for v in T_PROPS.values()]:
+        if (prop, RDF.type, kind) not in g:
+            g.add((prop, RDF.type, kind))
+            g.add((prop, RDFS.label, Literal(str(prop).rsplit("#", 1)[-1])))
+    old_trials = set(g.subjects(RDF.type, TRIAL))
+    for t in old_trials:
+        for p, o in list(g.predicate_objects(t)):
+            g.remove((t, p, o))
+        for s_, p in list(g.subject_predicates(t)):
+            g.remove((s_, p, t))
+
+    phda = read(("CMAUPv2.0_download_Plant_Human_Disease_Associations.txt",))
+    nct_re = re.compile(r"NCT\d{8}")
+    plant_tr, ing_tr = defaultdict(set), defaultdict(set)  # plant node -> {NCT}
+    for _, r in phda.iterrows():
+        plant = pid_to_plant.get(r["Plant_ID"])
+        if plant is None:
+            continue
+        plant_tr[plant].update(nct_re.findall(r["Association_by_Clinical_Trials_of_Plant"]))
+        ing_tr[plant].update(
+            nct_re.findall(r["Association_by_Clinical_Trials_of_Plant_Ingredients"])
+        )
+    all_ncts = set().union(*plant_tr.values(), *ing_tr.values())
+    ct = _ctgov_fill(sorted(all_ncts), ctx.cache_dir / "ctgov.json")
+    log.info("  ClinicalTrials.gov metadata: %s of %s trials", len(ct), len(all_ncts))
+
+    def nm(x):
+        return re.sub(r"[^a-z0-9]+", " ", str(x).lower()).strip()
+
+    NOT_ACTIVES = {
+        "water", "placebo", "sucrose", "glucose", "dextrose", "ethanol", "alcohol", "lactose",
+        "starch", "cellulose", "saline", "sodium chloride", "oxygen", "nitrogen", "carbon dioxide",
+        "glycerol", "glycerin", "sugar", "fructose", "maltodextrin", "citric acid", "air",
+    }  # fmt: skip
+
+    def trial_node(nct):
+        t = N[f"ClinicalTrial_CT_{nct}"]
+        if (t, RDF.type, TRIAL) not in g:
+            meta = ct.get(nct) or {}
+            g.add((t, RDF.type, OWL.NamedIndividual))
+            g.add((t, RDF.type, TRIAL))
+            g.add((t, RDFS.label, Literal(meta.get("title") or nct)))
+            g.add((t, ctx.hasNCTId, Literal(nct)))
+            for key, prop in (
+                ("conditions", "hasCondition"),
+                ("phases", "hasPhase"),
+                ("interventions", "hasIntervention"),
+            ):
+                for v in meta.get(key, [])[:25]:
+                    g.add((t, T_PROPS[prop], Literal(v)))
+            if meta.get("status"):
+                g.add((t, T_PROPS["hasStatus"], Literal(meta["status"])))
+        return t
+
+    plant_links = ing_links = chem_links = 0
+    used = set()
+    for plant, ncts in plant_tr.items():
+        for nct in ncts:
+            t = trial_node(nct)
+            used.add(t)
+            if (plant, ctx.hasClinicalStudy, t) not in g:
+                g.add((plant, ctx.hasClinicalStudy, t))
+                g.add((t, N.isClinicalStudyFor, plant))
+                plant_links += 1
+    for plant, ncts in ing_tr.items():
+        ivs = {n: {nm(x) for x in (ct.get(n) or {}).get("intervention_names", [])} for n in ncts}
+        ivs = {n: v for n, v in ivs.items() if v}
+        if not ivs:
+            continue
+        names = defaultdict(set)  # normalized compound name -> compound nodes of this plant
+        for chem in g.objects(plant, ctx.hasCompound):
+            for p in (ctx.hasCommonName, RDFS.label):
+                for _, _, o in g.triples((chem, p, None)):
+                    k = nm(o)
+                    if len(k) >= 4 and k not in NOT_ACTIVES and not any(c.isdigit() for c in k):
+                        names[k].add(chem)
+        for nct, iv in ivs.items():
+            hits = set()
+            for k, chems in names.items():
+                if any(k == x or (len(k) >= 5 and f" {k} " in f" {x} ") for x in iv):
+                    hits |= chems
+            if not hits:
+                continue
+            t = trial_node(nct)
+            used.add(t)
+            ing_links += 1  # plant → compound → trial carries it; no direct plant link (redundant)
+            for chem in hits:
+                if (chem, ctx.hasClinicalStudy, t) not in g:
+                    g.add((chem, ctx.hasClinicalStudy, t))
+                    g.add((t, N.isClinicalStudyFor, chem))
+                    chem_links += 1
+    log.info(
+        "  trials: %s (was %s); %s plant-trial links; %s attributed (plant, ingredient-trial) pairs"
+        " → %s compound-trial links",
+        len(used),
+        len(old_trials),
+        plant_links,
+        ing_links,
+        chem_links,
+    )
+
+    save_graph(g, ctx.ckpt("15a_cmaup.rdf"))
+    return {
+        "trial_nodes": len(used),
+        "plant_trial_links": plant_links,
+        "attributed_ingredient_trial_pairs": ing_links,
+        "compound_trial_links": chem_links,
+        "plants_mapped": len(pid_to_plant),
+        "new_plants": new_plants,
+        "compounds_mapped": len(npid_to_chem),
+        "new_compounds": new_chems,
+        "plant_compound_links_added": links,
+        "new_targets": new_targets,
+        "compound_target_links_added": tlinks,
+    }
+
+
+def stage_references(ctx):
+    """Literature evidence from COCONUT: compound → paper (DOI), offline from the COCONUT SDF.
+
+    Dr. Duke's references carry no DOIs (so the drduke stage links 0 papers). The COCONUT 2.0 SDF
+    dump lists, per molecule, the DOIs of the papers that reported it (`dois`, pipe-separated).
+    Compounds are matched by InChIKey, so only compounds already in the (plant-only) graph get
+    papers. Earlier versions queried COCONUT's `entries`/`citations` tables over the PMACS VPN;
+    the SDF carries the same molecule→DOI pairs and keeps the whole build offline from here on.
+    Paper nodes are labelled by DOI (resolvable at doi.org).
+    """
+    g = load_graph(ctx.ckpt("15a_cmaup.rdf"))
     N = ctx.NS
     RESEARCH_ROOT = find_class_by_label_or_local(g, ["ResearchConcept", "Research Concept"])
     PAPER_CLASS = find_class_by_label_or_local(g, ["ScientificPaper", "Paper"]) or N.ScientificPaper
@@ -1815,52 +2201,61 @@ def stage_references(ctx):
         g.add((PAPER_CLASS, RDFS.label, Literal("ScientificPaper")))
     if RESEARCH_ROOT and (PAPER_CLASS, RDFS.subClassOf, RESEARCH_ROOT) not in g:
         g.add((PAPER_CLASS, RDFS.subClassOf, RESEARCH_ROOT))
-    if (ctx.hasPaper, RDF.type, OWL.ObjectProperty) not in g:
-        g.add((ctx.hasPaper, RDF.type, OWL.ObjectProperty))
-        g.add((ctx.hasPaper, RDFS.label, Literal("hasPaper")))
+    for prop, kind in ((ctx.hasPaper, OWL.ObjectProperty), (N.isPaperFor, OWL.ObjectProperty)):
+        if (prop, RDF.type, kind) not in g:
+            g.add((prop, RDF.type, kind))
+            g.add((prop, RDFS.label, Literal(str(prop).rsplit("#", 1)[-1])))
 
-    with ctx.sql_conn() as conn:
-        DF = pd.read_sql(
-            """
-            SELECT e.molecule_id, e.doi, c.title, c.citation_text
-            FROM coconut.entries e
-            LEFT JOIN coconut.citations c ON c.doi = e.doi
-            WHERE e.doi IS NOT NULL AND e.doi <> ''
-            """,
-            conn,
-        ).fillna("")
-    log.info("  %s molecule–DOI rows from COCONUT", f"{len(DF):,}")
+    ik_to_chem = {}
+    for s_, _, o in g.triples((None, ctx.hasInChIKey, None)):
+        ik_to_chem.setdefault(str(o).strip(), s_)
 
-    # set of chemical nodes actually present in the (plant-only) graph, for O(1) membership
-    present = set(g.subjects())
-    papers = {}  # doi -> uri
-    paper_count = link_count = 0
-    for _, row in tqdm(DF.iterrows(), total=len(DF), desc="references"):
-        mol_id = str(row["molecule_id"]).strip()
-        doi = normalize_doi(row["doi"])
-        if not mol_id or not doi:
+    def iter_sdf(path, want):
+        cur, tag = {}, None
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.rstrip("\n")
+                if line.startswith("$$$$"):
+                    if cur:
+                        yield cur
+                    cur, tag = {}, None
+                elif line.startswith(">") and "<" in line:
+                    m = re.search(r"<([^>]+)>", line)
+                    tag = m.group(1) if (m and m.group(1) in want) else None
+                elif tag is not None:
+                    if line.strip() == "":
+                        tag = None
+                    else:
+                        cur[tag] = (cur[tag] + "|" + line.strip()) if tag in cur else line.strip()
+        if cur:
+            yield cur
+
+    papers, links, mols = {}, 0, 0
+    sdf = ctx.inp("coconut_sdf_2d-06-2026.sdf")
+    for rec in tqdm(iter_sdf(sdf, {"standard_inchi_key", "dois"}), total=738823, desc="references"):
+        chem = ik_to_chem.get(rec.get("standard_inchi_key", "").strip())
+        raw = rec.get("dois", "")
+        if chem is None or not raw or raw.strip().lower() == "nan":
             continue
-        chem_uri = make_uri(ctx, "Chemical", mol_id)
-        if chem_uri not in present:
-            continue
-        paper_uri = papers.get(doi)
-        if paper_uri is None:
-            paper_uri = make_uri(ctx, "Paper", doi)
-            papers[doi] = paper_uri
-            g.add((paper_uri, RDF.type, OWL.NamedIndividual))
-            g.add((paper_uri, RDF.type, PAPER_CLASS))
-            g.add((paper_uri, ctx.hasDOI, Literal(doi)))
-            title = str(row["title"]).strip()
-            g.add((paper_uri, RDFS.label, Literal(title or doi)))
-            txt = str(row["citation_text"]).strip()
-            if txt:
-                g.add((paper_uri, ctx.hasEvidenceText, Literal(txt, datatype=XSD.string)))
-            paper_count += 1
-        if (chem_uri, ctx.hasPaper, paper_uri) not in g:
-            g.add((chem_uri, ctx.hasPaper, paper_uri))
-            link_count += 1
+        dois = {normalize_doi(d).lower() for d in raw.split("|")}
+        dois = {d for d in dois if d.startswith("10.") and "/" in d}
+        if dois:
+            mols += 1
+        for doi in dois:
+            paper = papers.get(doi)
+            if paper is None:
+                paper = make_uri(ctx, "Paper", doi)
+                papers[doi] = paper
+                g.add((paper, RDF.type, OWL.NamedIndividual))
+                g.add((paper, RDF.type, PAPER_CLASS))
+                g.add((paper, ctx.hasDOI, Literal(doi)))
+                g.add((paper, RDFS.label, Literal(doi)))
+            if (chem, ctx.hasPaper, paper) not in g:
+                g.add((chem, ctx.hasPaper, paper))
+                g.add((paper, N.isPaperFor, chem))
+                links += 1
     save_graph(g, ctx.ckpt("15b_references.rdf"))
-    return {"papers": paper_count, "chem_paper_links": link_count}
+    return {"papers": len(papers), "chem_paper_links": links, "compounds_with_papers": mols}
 
 
 def stage_final_cleanup(ctx):
@@ -1903,27 +2298,59 @@ def stage_final_cleanup(ctx):
                 g.remove((s, p, d))
             cmerged += 1
 
-    by_lbl = defaultdict(set)
-    for s in g.subjects(RDF.type, N.Plant):
-        for _, _, lbl in g.triples((s, RDFS.label, None)):
-            by_lbl[str(lbl).strip().lower()].add(s)
+    # Plants: merge name variants of one taxon. Sources spell the same species with and without
+    # authority citations ("Papaver somniferum" / "Papaver somniferum L." / "Zingiber officinale
+    # ROSC."), which split its compounds across nodes. The key keeps genus + epithet (+ hybrid
+    # marker) and any infraspecific rank (var./subsp./f. + name) and drops authorities.
+    RANKS = {"var": "var", "subsp": "subsp", "ssp": "subsp", "f": "f", "forma": "f"}
+
+    def plant_key(lbl):
+        t = str(lbl).lower().replace("×", " x ")
+        t = re.sub(r"\b(var|subsp|ssp|forma|f)\.", r" \1 ", t)
+        toks = re.findall(r"[a-z][a-z\-]*", t)
+        if len(toks) < 2:
+            return None
+        if toks[1] in ("sp", "spp"):
+            return None  # unidentified "Genus sp." entries are not one taxon
+        key = toks[:2]
+        rest = toks[2:]
+        if key[1] == "x" and rest:
+            key.append(rest.pop(0))
+        for i, w in enumerate(rest[:-1]):
+            if w in RANKS:
+                key += [RANKS[w], rest[i + 1]]
+                break
+        return " ".join(key)
+
+    by_key = defaultdict(set)
+    for s in set(g.subjects(RDF.type, N.Plant)):
+        lbls = sorted(str(o) for o in g.objects(s, RDFS.label))
+        k = plant_key(lbls[0]) if lbls else None
+        if k:
+            by_key[k].add(s)
 
     def keep_plant(subs):
         pref = [s for s in subs if "/Organism_" in str(s) or "#Organism_" in str(s)]
-        return min(pref or list(subs), key=lambda u: (len(str(u)), str(u)))
+        # the best-connected Organism_ node wins (ties: shortest IRI)
+        return min(pref or list(subs), key=lambda u: (-len(list(g.predicate_objects(u))), str(u)))
 
     pmerged = 0
-    for lbl, subs in by_lbl.items():
+    for key, subs in by_key.items():
         if len(subs) < 2:
             continue
         keep = keep_plant(subs)
+        keep_lbls = {str(o) for o in g.objects(keep, RDFS.label)}
         for d in subs - {keep}:
             for p, o in list(g.predicate_objects(d)):
-                g.add((keep, p, o))
                 g.remove((d, p, o))
-            for s, p in list(g.subject_predicates(d)):
-                g.add((s, p, keep))
-                g.remove((s, p, d))
+                if p == RDFS.label:
+                    if str(o) not in keep_lbls:  # variant spellings survive as synonyms
+                        g.add((keep, N.hasSynonym, o))
+                    continue
+                g.add((keep, p, o))
+            for s_, p in list(g.subject_predicates(d)):
+                g.add((s_, p, keep))
+                g.remove((s_, p, d))
             pmerged += 1
     save_graph(g, ctx.ckpt("16_clean.rdf"))
     return {"sanitized": len(changed), "compound_merges": cmerged, "plant_merges": pmerged}
@@ -1958,6 +2385,7 @@ def stage_stats(ctx):
         "17_chebi.rdf",
         "16_clean.rdf",
         "15b_references.rdf",
+        "15a_cmaup.rdf",
         "15_named_coconut.rdf",
         "14_named.rdf",
         "13_npclass.rdf",
@@ -2086,7 +2514,8 @@ STAGES = [
     ("enrich_npclass", stage_enrich_npclass, "13_npclass.rdf", "API:NPClassifier"),
     ("iupac", stage_iupac, "14_named.rdf", "API:PubChem"),
     ("coconut2_sdf", stage_coconut2_sdf, "15_named_coconut.rdf", "SDF+taxdump"),
-    ("references", stage_references, "15b_references.rdf", "DB"),
+    ("cmaup_full", stage_cmaup_full, "15a_cmaup.rdf", "CSV+taxdump"),
+    ("references", stage_references, "15b_references.rdf", "SDF"),
     ("final_cleanup", stage_final_cleanup, "16_clean.rdf", "local"),
     ("chebi", stage_chebi, "17_chebi.rdf", "optional"),
     ("stats", stage_stats, None, "report"),
@@ -2237,7 +2666,7 @@ def main():
         "--npclassifier-url",
         default=None,
         help="NPClassifier endpoint template, one {} for the URL-encoded SMILES (or set "
-        '$NPCLASSIFIER_URL). Default is the public GNPS2 server (throttles). Point at a LOCAL '
+        "$NPCLASSIFIER_URL). Default is the public GNPS2 server (throttles). Point at a LOCAL "
         'server for the full run, e.g. "http://localhost:6541/classify?smiles={}", then raise '
         "--workers — localhost is detected and the concurrency cap is lifted.",
     )

@@ -33,7 +33,8 @@ no secret needed.
 | **Dr. Duke's Phytochemical & Ethnobotanical DB** | ethnobotanical activities, dosages, refs | https://phytochem.nal.usda.gov/ (ACTIVITIES, AGGREGAC, CHEMICALS, DOSAGE, ETHNOBOT, REFERENCES CSVs) | _fill in_ | public (USDA) |
 | **ChEBI** | chemical ontology alignment | https://ftp.ebi.ac.uk/pub/databases/chebi/ontology/chebi_lite.owl | _fill in_ | public (CC BY) |
 | **ComptoxAI** | `GeneticEntity` classes + gene individuals (`comptox_populated.rdf`) | https://comptox.ai/ | _fill in_ | _verify_ |
-| **COCONUT 2.0 (SDF)** | expanded compound–organism occurrences | https://coconut.naturalproducts.net/download → `coconut_sdf_2d-*.zip` | 06-2026 | public (CC0) |
+| **COCONUT 2.0 (SDF)** | expanded compound–organism occurrences + per-compound literature DOIs (`references` stage) | https://coconut.naturalproducts.net/download → `coconut_sdf_2d-*.zip` | 06-2026 | public (CC0) |
+| **ClinicalTrials.gov API v2** | trial title, phase, status, conditions, interventions (`cmaup_full` stage; cached in `build/cache/ctgov.json`) | https://clinicaltrials.gov/api/v2/studies | live | public |
 
 ## Enrichment services (live APIs, called by Stages 14–15)
 
@@ -52,6 +53,6 @@ resumable — re-running skips work already done.
 |---|---|
 | `phytotherapies_named.rdf` | ontology + PubChem/ChEBI names + IUPAC names |
 | `phytotherapies_named_coconut.rdf` | above + COCONUT 2.0 occurrences (**canonical**) |
-| `website/poppy-ontology-real.js` | 24-species subset regenerated from the canonical RDF (committed; it's small) |
+| `website/data/kg/` | the website's data layer, exported from the newest checkpoint by `scripts/export_website_data.py` |
 
 > Box link: https://upenn.box.com/v/poppyontology

@@ -24,8 +24,8 @@ Everything below happens in **RomanoLab/poppy** after the PR from `ohewryk:main`
 
 - **`website/`** — the static site (plain HTML/CSS/JS, no build step). `Home.html` and
   `Explore.html` are wired to real ontology data.
-- **`website/data/`** — sharded JSON the Explore page loads at runtime: `plants_index.json`
-  (search), `plant_edges/` and `compounds/` (lazy-loaded per plant). ~50 MB, committed.
+- **`website/data/kg/`** — the full knowledge graph as sharded JSON (search + entity shards),
+  loaded at runtime by `poppy-kg.js`. Regenerate with `scripts/export_website_data.py`.
 - **Full ontology (RDF/XML, ~2 GB)** — on **Box**: https://upenn.box.com/v/poppyontology
   (linked from the Download page). Too large for Git, intentionally not committed.
 - **`notebooks/Ontology_Work_clean.ipynb`** — the end-to-end build pipeline; the

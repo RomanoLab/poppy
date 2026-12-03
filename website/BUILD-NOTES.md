@@ -18,6 +18,14 @@ step** — nginx serves the `.css`/`.js` directly):
 - Two small in-markup `<style>` blocks remain inline (Method, Download) — they sit next to the
   content they style; left intentionally.
 
+## Data layer (2026-12)
+The site reads the **whole knowledge graph** from `data/kg/` via `poppy-kg.js` (`window.POPPY_KG`:
+`search`, `get`, `resolve`, `inject`). `ontology-data.js` keeps only helpers/colours; its `NODES`/`EDGES`
+are filled with the neighbourhood in view. Regenerate the data with
+`python scripts/export_website_data.py` (newest `build/` checkpoint), then `python3 scripts/cache_bust.py`.
+Headline numbers on Home/Download come from `data/kg/meta.json` at runtime. The featured-species
+`conn` counts in `Home.js` are static; refresh them after a re-export.
+
 ## Botanical margins system
 - Engine: `botanical-margins.js` is the editable SOURCE; it is **INLINED** into each page's
   `<script id="bm-inline">` block (at the end of `<body>`). To update: edit the file, then re-inline
